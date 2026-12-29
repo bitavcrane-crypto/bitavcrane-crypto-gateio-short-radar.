@@ -402,12 +402,53 @@
   const st = { busy: false, timer: null, live: null, data: null, last: null, seen: LS.get('seen', {}), open: null, since: LS.get('notifAt', 0), deep: {}, enrP: null, enrTxt: '', one: null, qTok: 0, ctf: null, cTok: 0 }; // ctf: {sym, tf} — свій таймфрейм відкритого графіка
   // Gate: v = кількість контрактів (пропорційна обсягу в монетах, як обсяг у TradingView), sum = обсяг у USDT
   const parse = (j) => (Array.isArray(j) ? j : []).map((x) => ({ t: C.num(x.t) * 1000, o: C.num(x.o), h: C.num(x.h), l: C.num(x.l), c: C.num(x.c), v: C.num(x.v) != null ? C.num(x.v) : C.num(x.sum) }));
+  // ---------- свічки: Binance Futures, як на ваших графіках TradingView, якщо монета там є; інакше Gate ----------
+  const SEC = { '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 };
+  const bnc = C.makeClient(8, { failLimit: 1e9, retries: 1 }); // окремий клієнт: помилки Binance не вимикають Gate
+  const BN = { no: new Set(), off: 0 }; // no: монети, яких немає на Binance; off: до якого часу Binance недоступний
+  async function bnCandles(sym, tf, n) {
+    const s = sym.replace('_', ''); let out = [], end = 0;
+    while (out.length < n) {
+      const lim = Math.min(1500, n - out.length);
+      const j = await bnc.get(`https://fapi.binance.com/fapi/v1/klines?symbol=${s}&interval=${tf}&limit=${lim}` + (end ? `&endTime=${end}` : ''));
+      const rows = (Array.isArray(j) ? j : []).map((x) => ({ t: +x[0], o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +x[5] })); // v: обсяг у монетах, як у TradingView
+      if (!rows.length) break;
+      out = rows.concat(out); end = rows[0].t - 1;
+      if (rows.length < lim) break;
+    }
+    return C.cleanCandles(out).candles;
+  }
+  async function gateCandles(sym, tf, n, gg) {
+    let out = C.cleanCandles(parse(await gg(gate.url.candles(gate.base, sym, tf, Math.min(n, 1999))))).candles;
+    while (out.length && out.length < n) {
+      const to = Math.floor(out[0].t / 1000) - 1, from = to - Math.min(1999, n - out.length) * SEC[tf];
+      let older = [];
+      try { older = C.cleanCandles(parse(await gg(`${gate.base}/futures/usdt/candlesticks?contract=${encodeURIComponent(sym)}&interval=${tf}&from=${from}&to=${to}`))).candles; } catch (e) { break; }
+      if (!older.length) break;
+      out = older.concat(out);
+    }
+    return out;
+  }
+  // want: 'bn' або 'gate' (відкритий графік тримається одного джерела), порожньо: обрати самим. ref: ціна Gate для перевірки, що це та сама монета
+  async function candles(sym, tf, n, gg, want, ref) {
+    if (want === 'bn') return { c: await bnCandles(sym, tf, n), src: 'bn' };
+    if (want !== 'gate' && !BN.no.has(sym) && Date.now() > BN.off) {
+      try {
+        const c = await bnCandles(sym, tf, n);
+        if (c.length && !(ref > 0 && Math.abs(c[c.length - 1].c / ref - 1) > 0.15)) return { c, src: 'bn' };
+        BN.no.add(sym);
+      } catch (e) {
+        if (e.kind === 'HTTP' && / 400/.test(e.message)) BN.no.add(sym); else BN.off = Date.now() + 10 * 60e3;
+      }
+    }
+    return { c: await gateCandles(sym, tf, n, gg), src: 'gate' };
+  }
   async function fetchOne(t, tf, now, gg = g) {
     const tfMs = TF[tf];
-    const all = C.cleanCandles(parse(await gg(gate.url.candles(gate.base, t.sym, tf, 700)))).candles;
+    const r = await candles(t.sym, tf, 700, gg, '', t.last), all = r.c;
     const c = all.filter((x) => x.t + tfMs <= now); // лише закриті свічки, як barstate.isconfirmed
     const live = all.length && all[all.length - 1].t + tfMs > now ? all[all.length - 1] : null;
-    return { t, c, live };
+    return { t, c, live, src: r.src };
   }
   async function fetchAll() {
     const now = Date.now(), tf = $('w-tf').value, topn = clampInt($('w-topn').value, 10, 300, 80);
@@ -429,7 +470,7 @@
       if (it.err) { out.push(it); continue; }
       if (it.c.length < 420) { out.push({ t: it.t, err: 'Замало історії свічок (' + it.c.length + ')' }); continue; }
       const r = root.VK3.scan(it.c, 200);
-      out.push({ t: it.t, c: it.c, live: it.live, r });
+      out.push({ t: it.t, c: it.c, live: it.live, src: it.src, r });
     }
     st.last = { at: D.at, tf: D.tf, tfMs: TF[D.tf], n: D.n, out, o };
   }
@@ -533,7 +574,7 @@
     const L = st.last; if (!L) return;
     const { items, errs, hid } = collect(), ok = L.out.length - errs.length;
     const n = { buy: 0, watch: 0, sell: 0, plus: 0 }; items.forEach((x) => { n[x.cls]++; if (x.an && x.an.ok && x.an.plus) n.plus++; });
-    $('w-prog').textContent = `Оновлено о ${new Date(L.at).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}. Перевірено ${ok} з ${L.n} монет Gate, таймфрейм ${L.tf}.` + (errs.length ? ` Без даних: ${errs.length}.` : '') + (st.enrTxt ? ' ' + st.enrTxt : '');
+    $('w-prog').textContent = `Оновлено о ${new Date(L.at).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}. Перевірено ${ok} з ${L.n} монет Gate (свічки Binance, де є), таймфрейм ${L.tf}.` + (errs.length ? ` Без даних: ${errs.length}.` : '') + (st.enrTxt ? ' ' + st.enrTxt : '');
     const mine = st.open && !isQ(st.open); // графік знайденої пари живе у своєму блоці, скан його не чіпає
     const old = mine && st.live && !st.live.dead ? st.live.node : null; // відкритий живий графік переживе перемальовування
     $('w-list').innerHTML = `<div class="panel"><h3>Сигнали <span class="pill t-watch">BUY ${n.buy}</span><span class="pill t-warm">WATCH ${n.watch}</span><span class="pill t-hot">SELL ${n.sell}</span><span class="pill t-none">з «+» ${n.plus}</span></h3>` +
@@ -567,7 +608,7 @@
     const it = O.raw, o = opts(); O.o = o; O.r = null; O.err = null;
     if (it.c.length < 420) O.err = `Замало історії: ${it.c.length} закритих свічок ${O.tf}, а формулі потрібно від 420. Монета, мабуть, нова: спробуйте менший таймфрейм.`;
     else {
-      O.r = { t: it.t, c: it.c, live: it.live, r: root.VK3.scan(it.c, 200) };
+      O.r = { t: it.t, c: it.c, live: it.live, src: it.src, r: root.VK3.scan(it.c, 200) };
     }
     O.out = O.r ? [O.r] : [];
   }
@@ -654,7 +695,7 @@
   const HINT = 'Тягніть графік пальцем, щоб гортати історію. Двома пальцями, колесом миші або кнопками + і − змінюйте масштаб. Торкніться свічки, щоб побачити її дані; утримайте палець, щоб водити перехрестям.';
   function makeLive(node, r, L) {
     const cv = node.querySelector('canvas'), xi = node.querySelector('.wx'), stl = node.querySelector('.wst');
-    const sym = r.t.sym, tf = L.tf, tfMs = L.tfMs;
+    const sym = r.t.sym, tf = L.tf, tfMs = L.tfMs, src = r.src || 'gate'; // графік увесь час на тому самому джерелі
     // _at: коли свічку отримано з біржі. Свічка остаточна, якщо її отримано після закриття.
     const fin = (c) => c._at >= c.t + tfMs;
     const stamp = (a, at) => a.map((c) => Object.assign({}, c, { _at: at }));
@@ -676,38 +717,15 @@
       for (let i = 1; i < q; i++) { const c = +bars[i].c, p = +bars[i - 1].c; acc += (c > p ? 1 : c < p ? -1 : 0) * (+bars[i].v || 0); OB[i] = acc; }
       const al = 2 / (OBV_N + 1); let e = OB[0]; for (let i = 0; i < q; i++) { e = al * OB[i] + (1 - al) * e; OBM[i] = i >= OBV_N - 1 ? e : NaN; }
     }
-    let BTm = null, BTarr = null, btState = 'load', btStarted = false;
-    let lastHour = Date.now(), H1 = [], BT1 = [], FV = null, A = null, Bx = null, Lv = null, H4 = [], D1 = [], htfAt = 0;
+    let levMode = LS.get('v22mode', 'tv'), BTtf = [], lastHour = Date.now(), H1 = [], BT1 = [], FV = null, A = null, Bx = null, Lv = null, H4 = [], D1 = [], htfAt = 0;
     const isBtc = sym === 'BTC_USDT';
+    // VK22 Рівні: 'tv' як у TradingView (свічки графіка + 4h; з вашим старшим ТФ 1h рівня 3 не буває), 'fix' завжди 1h·4h·1D
     function calcK() {
-      try { const h1 = tf === '1h' ? bars : H1; Lv = bars.length >= 30 ? root.VK3.levelsFixed(bars, tfMs, h1, H4, D1, isBtc ? h1 : BT1) : null; if (Lv && !Lv.ready) Lv = null; } catch (e) { Lv = null; }
-    }
-    const btSet = (list) => { // свічки BTC того ж таймфрейму: беремо лише закриті й лише останній безперервний відрізок (R рахується за номером свічки)
-      if (!BTm) BTm = new Map();
-      list.forEach((c) => { if (Number.isFinite(c.t) && c.c > 0) BTm.set(c.t, c.c); });
-      const ts = [...BTm.keys()].sort((p, q) => p - q); let i0 = 0;
-      for (let i = ts.length - 1; i > 0; i--) if (ts[i] - ts[i - 1] > tfMs * 1.5) { i0 = i; break; }
-      BTarr = ts.slice(i0).map((t) => ({ t, c: BTm.get(t) }));
-    };
-    async function loadBtc() {
-      if (isBtc) { btState = 'ok'; calcK(); req(); if (cur) info(cur.k); return; }
       try {
-        const at = Date.now(), lim = (DEEP[tf] && DEEP[tf][0]) || 1000, done = (c) => c.t + tfMs <= at;
-        const got = C.cleanCandles(parse(await lg(gate.url.candles(gate.base, 'BTC_USDT', tf, lim)))).candles.filter(done);
-        if (lv.dead) return;
-        let all = got;
-        const first = bars.length ? bars[0].t : null;
-        if (first != null && got.length && got[0].t > first) { // BTC треба глибше, щоб покрити всю історію монети
-          const need = Math.min(2000, Math.ceil((got[0].t - first) / tfMs) + 1), to = Math.floor(got[0].t / 1000) - 1, from = to - Math.round(need * tfMs / 1000);
-          try { const older = C.cleanCandles(parse(await lg(`${gate.base}/futures/usdt/candlesticks?contract=BTC_USDT&interval=${tf}&from=${from}&to=${to}`))).candles.filter(done); all = older.concat(got); } catch (e) { /* без старішого BTC: фільтр шуму там не рахується */ }
-          if (lv.dead) return;
-        }
-        if (all.length < 200) throw new Error('замало свічок BTC');
-        btSet(all); btState = 'ok';
-      } catch (e) { btState = 'none'; }
-      calcK(); req(); if (cur) info(cur.k);
+        if (levMode === 'tv') Lv = bars.length >= 200 ? root.VK3.levels(bars, tfMs, H4, [], isBtc ? bars : BTtf) : null;
+        else { const h1 = tf === '1h' ? bars : H1; Lv = bars.length >= 30 ? root.VK3.levelsFixed(bars, tfMs, h1, H4, D1, isBtc ? h1 : BT1) : null; if (Lv && !Lv.ready) Lv = null; }
+      } catch (e) { Lv = null; }
     }
-    const startBtc = () => { if (btStarted || lv.dead) return; btStarted = true; loadBtc().catch(() => { btState = 'none'; calcK(); req(); }); };
     const obvAt = (k) => { // k = bars.length: ще не закрита свічка
       if (!OB || k < 0) return NaN;
       if (k < bars.length) return OB[k];
@@ -733,11 +751,13 @@
     async function loadHTF() {
       if (htfBusy || lv.dead) return;
       htfBusy = true; htfAt = Date.now(); let failed = false;
-      const get = async (s, i, ms, n) => C.cleanCandles(parse(await lg(gate.url.candles(gate.base, s, i, n)))).candles.filter((c) => c.t + ms <= Date.now());
-      const one = async (s, i, ms, n, put) => { try { const c = await get(s, i, ms, n); if (lv.dead) return; put(c); calcK(); req(); if (cur) info(cur.k); } catch (e) { failed = true; } };
-      const jobs = [one(sym, '4h', 144e5, 1000, (c) => { H4 = c; }), one(sym, '1d', 864e5, 500, (c) => { D1 = c; })];
-      if (tf !== '1h') jobs.push(one(sym, '1h', 36e5, 2000, (c) => { H1 = c; }));
-      if (!isBtc) jobs.push(one('BTC_USDT', '1h', 36e5, 2000, (c) => { BT1 = c; }));
+      const one = async (s, i, ms, n, put, want) => { try { const c = (await candles(s, i, n, lg, want)).c.filter((x) => x.t + ms <= Date.now()); if (lv.dead) return; put(c); calcK(); req(); if (cur) info(cur.k); } catch (e) { failed = true; } };
+      const jobs = [one(sym, '4h', 144e5, 1000, (c) => { H4 = c; }, src), one(sym, '1d', 864e5, 500, (c) => { D1 = c; }, src)];
+      if (tf !== '1h') jobs.push(one(sym, '1h', 36e5, 2000, (c) => { H1 = c; }, src));
+      if (!isBtc) { // BTC, як у Pine (Binance), на ТФ графіка і на 1h
+        jobs.push(one('BTC_USDT', '1h', 36e5, 2000, (c) => { BT1 = c; if (tf === '1h') BTtf = c; }));
+        if (tf !== '1h') jobs.push(one('BTC_USDT', tf, tfMs, 3000, (c) => { BTtf = c; }));
+      }
       await Promise.all(jobs);
       htfBusy = false;
       if (failed) htfAt = Date.now() - 30 * 60e3 + 20e3;
@@ -977,9 +997,9 @@
         }
         x.fillStyle = colM; [3, 2, 1, 0, -1, -2, -3].forEach((v) => x.fillText(fmtS(v), cw + 6, ky(v) + 3));
         const v = Lv && li >= 0 ? Lv.lvl[li] : 0;
-        x.fillText('VK22 Рівні (1h·4h·1D): ', pad + 2, kTop - 4);
+        const lh = levMode === 'tv' ? 'VK22 Рівні (графік + 4h): ' : 'VK22 Рівні (1h·4h·1D): '; x.fillText(lh, pad + 2, kTop - 4);
         x.fillStyle = v > 0 ? '#26a69a' : v < 0 ? '#ef5350' : colM;
-        x.fillText((!Lv ? 'вантажиться (1h, 4h, 1D)' : !v ? 'тихо' : 'РІВЕНЬ ' + Math.abs(v) + (v > 0 ? ' ВГОРУ' : ' ВНИЗ')) + (Lv && tfMs < 144e5 && !(Lv.has4 && Lv.hasD && (Lv.hasBtc || isBtc)) ? '  (дані ще вантажаться)' : ''), pad + 2 + x.measureText('VK22 Рівні (1h·4h·1D): ').width, kTop - 4);
+        x.fillText((!Lv ? 'вантажиться…' : !v ? 'тихо' : 'РІВЕНЬ ' + Math.abs(v) + (v > 0 ? ' ВГОРУ' : ' ВНИЗ')) + (Lv && tfMs < 144e5 && !(Lv.has4 && (Lv.hasD || levMode === 'tv') && (Lv.hasBtc || isBtc)) ? '  (дані ще вантажаться)' : ''), pad + 2 + x.measureText(lh).width, kTop - 4);
         x.font = '11px system-ui,sans-serif';
       }
       // мітка поточної ціни справа
@@ -1008,7 +1028,7 @@
     function status() {
       if (!stl) return;
       const lb = live || bars[bars.length - 1];
-      stl.innerHTML = esc(lv.hist) + ' · ' + (lv.err ? `<span class="err">оновлення не вдалося: ${esc(lv.err)}</span>` : `<span class="long">●</span> наживо кожні ${LIVE_MS / 1000} с, оновлено ${esc(tmS(lv.at))}` + (lb ? ` · ціна ${px(lb.c)}` : ''));
+      stl.innerHTML = esc(lv.hist) + ' · дані ' + (src === 'bn' ? 'Binance (як у TradingView)' : 'Gate') + ' · ' + (lv.err ? `<span class="err">оновлення не вдалося: ${esc(lv.err)}</span>` : `<span class="long">●</span> наживо кожні ${LIVE_MS / 1000} с, оновлено ${esc(tmS(lv.at))}` + (lb ? ` · ціна ${px(lb.c)}` : ''));
     }
 
     // нові свічки: беремо найсвіжішу версію кожної; закриті й отримані після закриття стають остаточними
@@ -1032,18 +1052,9 @@
       if (!nA) { status(); return; }
       lv.hist += ', довантажую…'; status();
       try {
-        let got = null, at = Date.now();
-        for (const lim of [...new Set([nA, 1000, 600])].filter((q) => q <= nA)) {
-          try { at = Date.now(); got = stamp(C.cleanCandles(parse(await lg(gate.url.candles(gate.base, sym, tf, lim)))).candles, at); break; } catch (e) { if (lim === 600) throw e; }
-        }
+        const at = Date.now(), got = stamp((await candles(sym, tf, nA + nB, lg, src)).c, at);
         if (my !== lv.tok || lv.dead) return;
-        let older = [];
-        if (nB && got.length) {
-          const to = Math.floor(got[0].t / 1000) - 1, from = to - Math.round(nB * tfMs / 1000);
-          try { older = stamp(C.cleanCandles(parse(await lg(`${gate.base}/futures/usdt/candlesticks?contract=${encodeURIComponent(sym)}&interval=${tf}&from=${from}&to=${to}`))).candles, Date.now()); } catch (e) { older = []; }
-          if (my !== lv.tok || lv.dead) return;
-        }
-        absorb(older.concat(got), 'deep');
+        absorb(got, 'deep');
         lv.hist = `Історія: ${days(bars)} дн., ${bars.length} свічок ${tf}`; status();
       } catch (e) { if (my === lv.tok && !lv.dead) { lv.hist = `Історія: ${days(bars)} дн. (більше не вдалося: ${e.message})`; status(); } }
     }
@@ -1052,10 +1063,16 @@
       try {
         const lastT = bars.length ? bars[bars.length - 1].t : Date.now() - 3 * tfMs;
         const need = Math.max(2, Math.min(1000, Math.ceil((Date.now() - lastT) / tfMs) + 1)), at = Date.now();
-        const got = stamp(C.cleanCandles(parse(await lg(gate.url.candles(gate.base, sym, tf, need)))).candles, at);
+        const got = stamp((await candles(sym, tf, need, lg, src)).c, at);
         if (lv.dead) return;
         absorb(got, 'tick'); lv.at = at; lv.err = null;
-        if (BTm && !isBtc) { try { const lastB = BTarr && BTarr.length ? BTarr[BTarr.length - 1].t : at - 3 * tfMs, nb = Math.max(2, Math.min(200, Math.ceil((at - lastB) / tfMs) + 1)); btSet(C.cleanCandles(parse(await lg(gate.url.candles(gate.base, 'BTC_USDT', tf, nb)))).candles.filter((c) => c.t + tfMs <= at)); calcK(); } catch (e) { /* BTC не оновився: лишається попереднє */ } }
+        if (BTtf.length && !isBtc) {
+          try {
+            const lastB = BTtf[BTtf.length - 1].t, nb = Math.max(3, Math.min(500, Math.ceil((at - lastB) / tfMs) + 1)), m = new Map(BTtf.map((c) => [c.t, c]));
+            (await candles('BTC_USDT', tf, nb, lg)).c.filter((c) => c.t + tfMs <= at).forEach((c) => m.set(c.t, c));
+            if (m.size !== BTtf.length) { BTtf = [...m.values()].sort((p, q) => p.t - q.t); calcK(); req(); }
+          } catch (e) { /* BTC не оновився: лишаються попередні свічки */ }
+        }
         if (Date.now() - htfAt > 30 * 60e3 || Math.floor(Date.now() / 36e5) > Math.floor(lastHour / 36e5)) { lastHour = Date.now(); loadHTF(); }
       } catch (e) { lv.err = e.message; }
       finally { lv.busy = false; if (!lv.dead) status(); }
@@ -1103,6 +1120,8 @@
     const defB = node.querySelector('[data-z="def"]'); if (defB) defB.textContent = m0() + ' св.';
     const ms = node.querySelector('.v18m');
     if (ms) { ms.value = root.VK3.mode || 'both'; ms.addEventListener('change', () => { root.VK3.mode = ms.value; LS.set('v18mode', ms.value); calc(); if (cur) info(cur.k); req(); }); }
+    const lm = node.querySelector('.v22m');
+    if (lm) { lm.value = levMode; lm.addEventListener('change', () => { levMode = lm.value; LS.set('v22mode', levMode); calcK(); if (cur) info(cur.k); req(); }); }
     info(null); draw(); loadDeep().then(() => loadHTF(), () => loadHTF());
     return lv;
   }
@@ -1149,18 +1168,18 @@
       if (my !== st.cTok || st.open !== key) return;
       if (raw.c.length < 40) { ch.innerHTML = tfRow(sym, L) + `<p class="err">Замало історії: ${raw.c.length} закритих свічок ${esc(TFL[tf])}. Монета, мабуть, нова.</p>`; return; }
       const a = root.VK3.scan(raw.c, 200);
-      drawChart(ch, { t: r.t, c: raw.c, live: raw.live, r: a }, { at, tf, tfMs: TF[tf], o: L.o, q: L.q, deep: L.deep, n: 1 }, L);
+      drawChart(ch, { t: r.t, c: raw.c, live: raw.live, src: raw.src, r: a }, { at, tf, tfMs: TF[tf], o: L.o, q: L.q, deep: L.deep, n: 1 }, L);
     }, (e) => { if (my === st.cTok && st.open === key) ch.innerHTML = tfRow(sym, L) + `<p class="err">Gate: ${esc(e.message)}. Спробуйте ще раз.</p>`; });
   }
   // r, L: свічки й розрахунок на таймфреймі графіка; L0: картка (скан або пошук)
   function drawChart(ch, r, L, L0) {
     const other = L.tf !== L0.tf;
-    ch.innerHTML = tfRow(r.t.sym, L0) + `<div class="flex wz" style="gap:6px;margin-bottom:8px;flex-wrap:wrap"><button class="chip" type="button" data-z="out" aria-label="Віддалити">−</button><button class="chip" type="button" data-z="in" aria-label="Наблизити">+</button><button class="chip" type="button" data-z="def">120 св.</button><button class="chip" type="button" data-z="week">Тиждень</button><button class="chip" type="button" data-z="all">Уся історія</button><button class="chip" type="button" data-z="end" aria-label="До останньої свічки">⇥</button><label class="small muted" style="display:flex;align-items:center;gap:4px;margin-left:6px">VK18 реагує на <select class="v18m" style="min-height:36px;width:auto"><option value="obv">OBV</option><option value="price">Ціна</option><option value="both">OBV + Ціна (обидва)</option></select></label></div>
+    ch.innerHTML = tfRow(r.t.sym, L0) + `<div class="flex wz" style="gap:6px;margin-bottom:8px;flex-wrap:wrap"><button class="chip" type="button" data-z="out" aria-label="Віддалити">−</button><button class="chip" type="button" data-z="in" aria-label="Наблизити">+</button><button class="chip" type="button" data-z="def">120 св.</button><button class="chip" type="button" data-z="week">Тиждень</button><button class="chip" type="button" data-z="all">Уся історія</button><button class="chip" type="button" data-z="end" aria-label="До останньої свічки">⇥</button><label class="small muted" style="display:flex;align-items:center;gap:4px;margin-left:6px">VK18 реагує на <select class="v18m" style="min-height:36px;width:auto"><option value="obv">OBV</option><option value="price">Ціна</option><option value="both">OBV + Ціна (обидва)</option></select></label><label class="small muted" style="display:flex;align-items:center;gap:4px;margin-left:6px">VK22 Рівні <select class="v22m" style="min-height:36px;width:auto"><option value="tv">як у TradingView</option><option value="fix">1h · 4h · 1D</option></select></label></div>
       ${other ? `<p class="small" style="margin:0 0 6px">Графік на <b>${esc(TFL[L.tf])}</b>. Картка вгорі показує сигнал на ${esc(TFL[L0.tf] || L0.tf)}; її таймфрейм міняється в налаштуваннях вище.</p>` : ''}
       <div class="small muted wst" style="margin-bottom:6px"></div>
       <canvas class="wlc" aria-label="Графік ${esc(r.t.base)} ${esc(TFL[L.tf] || L.tf)}" style="touch-action:pan-y;cursor:crosshair"></canvas>
       <div class="small wx" style="min-height:2.6em;margin-top:6px;font-family:var(--mono)"></div>
-      <div class="small muted" style="margin:6px 0">Таймфрейм ${esc(TFL[L.tf] || L.tf)}. Синя лінія: EMA21 (VK18), фіолетова: EMA200. Трикутники: VK18 (великий = сильний), сіра крапка: повтор. A★ / A / B / C: ІМПУЛЬС VK22, помаранчева крапка: ранній, РОЗВОРОТ?, ✕: тренд зламано. ПАРА: VK18 разом з VK22. Зелені та рожеві прямокутники: зони FVB (код © Zeiierman, CC BY-NC-SA 4.0). Під свічками: OBV, нижче VK18 v6, внизу VK22 Рівні (−3…+3).</div>
+      <div class="small muted" style="margin:6px 0">Таймфрейм ${esc(TFL[L.tf] || L.tf)}. Синя лінія: EMA21 (VK18), фіолетова: EMA200. Трикутники: VK18 (великий = сильний), сіра крапка: повтор. A★ / A / B / C: ІМПУЛЬС VK22, помаранчева крапка: ранній, РОЗВОРОТ?, ✕: тренд зламано. ПАРА: VK18 разом з VK22. Зелені та рожеві прямокутники: зони FVB (код © Zeiierman, CC BY-NC-SA 4.0). Під свічками: OBV, нижче VK18 v6, внизу VK22 Рівні: «як у TradingView» (графік + 4h) або 1h·4h·1D.</div>
       <div class="winfo">${infoHtml(r, L)}</div>`;
     try { st.live = makeLive(ch, r, L); st.live.r = r; st.live.L = L; setTimeout(liveTick, 300); } catch (e) { ch.querySelector('canvas').insertAdjacentHTML('afterend', `<p class="err">Не вдалося намалювати графік: ${esc(e.message)}</p>`); }
   }
