@@ -667,14 +667,14 @@
     const colL = css.getPropertyValue('--long').trim() || '#7fd38f', colS = css.getPropertyValue('--short').trim() || '#ff8a7a', colM = css.getPropertyValue('--muted').trim() || '#9fb0a6';
     const bar = (k) => (k < bars.length ? bars[k] : live);
     const cnt = () => bars.length + (live ? 1 : 0);
-    // OBV як на CoinGlass: накопичується від першої завантаженої свічки (вона = 0), поверх нього MA14
-    const OBV_N = 14;
+    // OBV як на CoinGlass: накопичується від першої завантаженої свічки (вона = 0), поверх нього EMA35, як у вашому VK OBV
+    const OBV_N = 35;
     let OB = null, OBM = null;
     function calcObv() {
       OB = null; OBM = null; const q = bars.length; if (q < 2) return;
-      OB = new Array(q); OBM = new Array(q); let acc = 0, sum = 0; OB[0] = 0;
+      OB = new Array(q); OBM = new Array(q); let acc = 0; OB[0] = 0;
       for (let i = 1; i < q; i++) { const c = +bars[i].c, p = +bars[i - 1].c; acc += (c > p ? 1 : c < p ? -1 : 0) * (+bars[i].v || 0); OB[i] = acc; }
-      for (let i = 0; i < q; i++) { sum += OB[i]; if (i >= OBV_N) sum -= OB[i - OBV_N]; OBM[i] = i >= OBV_N - 1 ? sum / OBV_N : NaN; }
+      const al = 2 / (OBV_N + 1); let e = OB[0]; for (let i = 0; i < q; i++) { e = al * OB[i] + (1 - al) * e; OBM[i] = i >= OBV_N - 1 ? e : NaN; }
     }
     let BTm = null, BTarr = null, btState = 'load', btStarted = false;
     let FV = null, A = null, Bx = null, Lv = null, H4 = [], D1 = [], htfAt = 0;
@@ -718,9 +718,8 @@
     const obvMaAt = (k) => {
       if (!OB || k < 0) return NaN;
       if (k < bars.length) return OBM[k];
-      let t = obvAt(k); if (!Number.isFinite(t)) return NaN;
-      for (let j = 1; j < OBV_N; j++) { const q = OB[bars.length - j]; if (!Number.isFinite(q)) return NaN; t += q; }
-      return t / OBV_N;
+      const t = obvAt(k), p = OBM[bars.length - 1], al = 2 / (OBV_N + 1);
+      return Number.isFinite(t) && Number.isFinite(p) ? al * t + (1 - al) * p : NaN;
     };
     const fN = (v) => { if (!Number.isFinite(v)) return 'н/д'; const a = Math.abs(v), sg = v < 0 ? '−' : ''; return a >= 1e9 ? sg + (a / 1e9).toFixed(2) + 'B' : a >= 1e6 ? sg + (a / 1e6).toFixed(2) + 'M' : a >= 1e3 ? sg + (a / 1e3).toFixed(1) + 'K' : sg + a.toFixed(a >= 100 ? 0 : 2); };
     function calc() {
@@ -892,7 +891,7 @@
         seg('OBV ', colM);
         if (Number.isFinite(ov)) {
           seg(fN(ov), Number.isFinite(om) && ov < om ? colS : colL);
-          seg('   MA' + OBV_N + ' ', colM); seg(fN(om), COL.orange);
+          seg('   EMA' + OBV_N + ' ', colM); seg(fN(om), COL.orange);
           if (Number.isFinite(om)) seg((cur && li !== nl || W < 380 ? ' · ' : ' · зараз ') + (ov >= om ? 'вище MA' : 'нижче MA'), colM);
         } else seg('н/д', colM);
       }
@@ -997,7 +996,7 @@
       let s = `Свічка ${esc(hm(b.t))} · O ${px(b.o)} H ${px(b.h)} L ${px(b.l)} C ${px(b.c)} · <b class="${b.c >= b.o ? 'long' : 'short'}">${pc((b.c / b.o - 1) * 100)}</b>`;
       if (k >= bars.length) s += '<br><span class="muted">Свічка ще не закрита: знаки з’являться після закриття.</span>';
       else { const t = marks(k); if (t.length) s += '<br><b>' + t.join(' · ') + '</b>'; if (Bx && Number.isFinite(Bx.ma[k])) s += `<br>Синя лінія (EMA21) ${px(Bx.ma[k])}`; if (Lv) s += ` · Рівень ${fmtS(Lv.lvl[k])}`; }
-      { const ov = obvAt(k), om = obvMaAt(k); if (Number.isFinite(ov)) s += `<br>OBV ${fN(ov)} · MA${OBV_N} ${fN(om)}` + (Number.isFinite(om) ? ` · <b class="${ov >= om ? 'long' : 'short'}">${ov >= om ? 'вище' : 'нижче'} MA</b>` : ''); }
+      { const ov = obvAt(k), om = obvMaAt(k); if (Number.isFinite(ov)) s += `<br>OBV ${fN(ov)} · EMA${OBV_N} ${fN(om)}` + (Number.isFinite(om) ? ` · <b class="${ov >= om ? 'long' : 'short'}">${ov >= om ? 'вище' : 'нижче'} MA</b>` : ''); }
       xi.innerHTML = s;
     }
     function status() {
