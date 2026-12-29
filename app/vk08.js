@@ -396,6 +396,8 @@
   ['w-tf', 'w-topn'].forEach((id) => $(id).addEventListener('change', () => { save(id); if (id === 'w-tf') st.ctf = null; if (st.last) run(); if (id === 'w-tf' && st.one) searchRun(st.one.q); }));
   const opts = () => ({});
 
+  root.VK3.mode = LS.get('v18mode', 'obv');
+
   // ---------- сканування ----------
   const st = { busy: false, timer: null, live: null, data: null, last: null, seen: LS.get('seen', {}), open: null, since: LS.get('notifAt', 0), deep: {}, enrP: null, enrTxt: '', one: null, qTok: 0, ctf: null, cTok: 0 }; // ctf: {sym, tf} — свій таймфрейм відкритого графіка
   // Gate: v = кількість контрактів (пропорційна обсягу в монетах, як обсяг у TradingView), sum = обсяг у USDT
@@ -796,7 +798,14 @@
       {
         const last = Math.min(z, bars.length - 1);
         const line = (ser, col, wd) => { if (!ser) return; x.strokeStyle = col; x.lineWidth = wd; x.beginPath(); let pen = false; for (let i = a; i <= last; i++) { const v = ser[i]; if (!Number.isFinite(v)) { pen = false; continue; } if (pen) x.lineTo(cx(i), y(v)); else { x.moveTo(cx(i), y(v)); pen = true; } } x.stroke(); x.lineWidth = 1; };
-        if (Bx) { line(Bx.ema200, '#e0b0ff', 1.5); line(Bx.ma, '#58a6ff', 2); }
+        if (Bx) {
+          x.fillStyle = 'rgba(240,192,70,.12)';
+          for (let i = a; i <= last; i++) if (Number.isFinite(Bx.boxTop[i])) x.fillRect(cx(i) - w / 2, y(Bx.boxTop[i]), w + 0.5, y(Bx.boxBot[i]) - y(Bx.boxTop[i]));
+          line(Bx.boxTop, '#f0c040', 1.5); line(Bx.boxBot, '#f0c040', 1.5);
+          for (let i = a; i <= last; i++) if (Bx.brk[i]) { const up = Bx.brk[i] > 0, X = cx(i), Y = up ? y(bars[i].l) + 16 : y(bars[i].h) - 16; x.fillStyle = up ? '#00bcd4' : '#ff9800'; x.beginPath(); x.moveTo(X, Y - 5); x.lineTo(X + 4, Y); x.lineTo(X, Y + 5); x.lineTo(X - 4, Y); x.fill(); }
+          if (Bx.mode !== 'obv') [[1, '#7fd38f66'], [-1, '#ff8a7a66'], [2, '#00e676b3'], [-2, '#ff1744b3']].forEach(([k, c]) => line(Bx.ma.map((v, i) => v + k * Bx.sdP[i]), c, 1));
+          line(Bx.ema200, '#e0b0ff', 1.5); line(Bx.ma, '#58a6ff', 2);
+        }
         const q = w >= 5 ? 5 : 3.5, h = q * 1.7;
         const tri = (X, Y, upw, col, k) => { const qq = q * k, hh = h * k; x.fillStyle = col; x.beginPath(); if (upw) { x.moveTo(X, Y); x.lineTo(X - qq, Y + hh); x.lineTo(X + qq, Y + hh); } else { x.moveTo(X, Y); x.lineTo(X - qq, Y - hh); x.lineTo(X + qq, Y - hh); } x.closePath(); x.fill(); };
         const dot = (X, Y, col, r) => { x.fillStyle = col; x.beginPath(); x.arc(X, Y, r, 0, 7); x.fill(); };
@@ -885,7 +894,7 @@
         if (Bx && li >= 0) {
           const zz = Bx.z[li];
           x.fillStyle = zz >= 1 ? '#00e676' : zz <= -1 ? '#ff1744' : colM;
-          x.fillText('VK18 v6 · пара з VK22: ' + (Number.isFinite(zz) ? (zz > 0 ? '+' : '') + zz.toFixed(2) + 'σ' : 'н/д') + (Bx.flat[li] ? ' · флет' : ''), pad + 2, vTop - 4);
+          x.fillText('VK18 v6  OBV ' + fN(Bx.obv[li]) + '  MA21 ' + fN(Bx.obvMa[li]) + '  ' + (Number.isFinite(zz) ? (zz > 0 ? '+' : '') + zz.toFixed(2) + 'σ' : 'н/д') + (Bx.flat[li] ? ' · флет' : ''), pad + 2, vTop - 4);
           let hi = -Infinity, lo = Infinity;
           for (let i = a; i <= last; i++) { const m = Bx.obvMa[i], s = Number.isFinite(Bx.sd[i]) ? 2 * Bx.sd[i] : 0; for (const v of [Bx.obv[i], m + s, m - s]) if (Number.isFinite(v)) { hi = Math.max(hi, v); lo = Math.min(lo, v); } }
           if (hi > lo) {
@@ -907,6 +916,16 @@
               if (Bx.pair[i]) { const X = cx(i), Y = vBot - 9; x.fillStyle = Bx.pairTop[i] ? '#ffd600' : '#ffb300'; x.beginPath(); x.moveTo(X, Y - 6); x.lineTo(X + 5, Y); x.lineTo(X, Y + 6); x.lineTo(X - 5, Y); x.fill(); }
             }
             x.restore();
+            // шкала справа, як у TradingView: рівні, нуль і поточні значення OBV та MA
+            const y0 = vy(0);
+            if (y0 > vTop && y0 < vBot) { x.strokeStyle = 'rgba(255,255,255,.3)'; x.setLineDash([3, 3]); x.beginPath(); x.moveTo(pad, y0); x.lineTo(cw, y0); x.stroke(); x.setLineDash([]); }
+            const tags = [{ y: vy(Bx.obv[li]), t: fN(Bx.obv[li]), c: Bx.obv[li] >= Bx.obvMa[li] ? '#7fd38f' : '#ff8a7a' }, { y: vy(Bx.obvMa[li]), t: fN(Bx.obvMa[li]), c: '#d29922' }].filter((t) => Number.isFinite(t.y)).sort((p, q) => p.y - q.y);
+            tags.forEach((t) => { t.y = Math.max(vTop + 8, Math.min(vBot - 8, t.y)); });
+            if (tags.length === 2 && tags[1].y - tags[0].y < 17) { if (tags[0].y + 17 <= vBot - 8) tags[1].y = tags[0].y + 17; else tags[0].y = tags[1].y - 17; }
+            const busy = (yy) => tags.some((t) => Math.abs(t.y - yy) < 14);
+            x.fillStyle = colM; [0, 0.25, 0.5, 0.75, 1].forEach((f) => { const yy = vTop + 8 + f * (vh - 16); if (!busy(yy) && Math.abs(yy - y0) > 12) x.fillText(fN(hi - (yy - vTop) / vh * (hi - lo)), cw + 6, yy + 3); });
+            if (y0 > vTop + 6 && y0 < vBot - 6 && !busy(y0)) x.fillText('0', cw + 6, y0 + 3);
+            tags.forEach((t) => { x.fillStyle = t.c; x.fillRect(cw + 1, t.y - 8, rt - 2, 16); x.fillStyle = '#0b1511'; x.fillText(t.t, cw + 5, t.y + 3); });
           }
         }
         x.font = '11px system-ui,sans-serif';
@@ -1062,6 +1081,8 @@
     });
 
     const defB = node.querySelector('[data-z="def"]'); if (defB) defB.textContent = m0() + ' св.';
+    const ms = node.querySelector('.v18m');
+    if (ms) { ms.value = root.VK3.mode || 'obv'; ms.addEventListener('change', () => { root.VK3.mode = ms.value; LS.set('v18mode', ms.value); calc(); if (cur) info(cur.k); req(); }); }
     info(null); draw(); loadDeep().then(() => { loadHTF(); startBtc(); }, () => { loadHTF(); startBtc(); });
     return lv;
   }
@@ -1114,7 +1135,7 @@
   // r, L: свічки й розрахунок на таймфреймі графіка; L0: картка (скан або пошук)
   function drawChart(ch, r, L, L0) {
     const other = L.tf !== L0.tf;
-    ch.innerHTML = tfRow(r.t.sym, L0) + `<div class="flex wz" style="gap:6px;margin-bottom:8px;flex-wrap:wrap"><button class="chip" type="button" data-z="out" aria-label="Віддалити">−</button><button class="chip" type="button" data-z="in" aria-label="Наблизити">+</button><button class="chip" type="button" data-z="def">120 св.</button><button class="chip" type="button" data-z="week">Тиждень</button><button class="chip" type="button" data-z="all">Уся історія</button><button class="chip" type="button" data-z="end" aria-label="До останньої свічки">⇥</button></div>
+    ch.innerHTML = tfRow(r.t.sym, L0) + `<div class="flex wz" style="gap:6px;margin-bottom:8px;flex-wrap:wrap"><button class="chip" type="button" data-z="out" aria-label="Віддалити">−</button><button class="chip" type="button" data-z="in" aria-label="Наблизити">+</button><button class="chip" type="button" data-z="def">120 св.</button><button class="chip" type="button" data-z="week">Тиждень</button><button class="chip" type="button" data-z="all">Уся історія</button><button class="chip" type="button" data-z="end" aria-label="До останньої свічки">⇥</button><label class="small muted" style="display:flex;align-items:center;gap:4px;margin-left:6px">VK18 реагує на <select class="v18m" style="min-height:36px;width:auto"><option value="obv">OBV</option><option value="price">Ціна</option><option value="both">OBV + Ціна (обидва)</option></select></label></div>
       ${other ? `<p class="small" style="margin:0 0 6px">Графік на <b>${esc(TFL[L.tf])}</b>. Картка вгорі показує сигнал на ${esc(TFL[L0.tf] || L0.tf)}; її таймфрейм міняється в налаштуваннях вище.</p>` : ''}
       <div class="small muted wst" style="margin-bottom:6px"></div>
       <canvas class="wlc" aria-label="Графік ${esc(r.t.base)} ${esc(TFL[L.tf] || L.tf)}" style="touch-action:pan-y;cursor:crosshair"></canvas>

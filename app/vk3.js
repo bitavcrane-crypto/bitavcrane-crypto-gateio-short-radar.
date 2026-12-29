@@ -68,17 +68,20 @@
 
   // ---------- VK 18 v6 (сигнали: режим OBV, фільтр «Строгий», флет за ATR, повтори крапкою) ----------
   const DEC18 = [0.00889938, 0.01104899, 0.01267931, 0.01420249, 0.01581956, 0.01761919, 0.01977613, 0.02274912, 0.02793532];
-  function v18(bars) {
+  function v18(bars, mode) {
+    mode = mode || (root.VK3 && root.VK3.mode) || 'obv';
     const B = base(bars), { n, C, V, TR, obv } = B;
     const obvMa = ema(obv, 21), prMa = ema(C, 21), e200 = ema(C, 200);
     const dO = map(n, (i) => obv[i] - obvMa[i]), dP = map(n, (i) => C[i] - prMa[i]), sdO = stdev(dO, 100), sdP = stdev(dP, 100);
     const zO = map(n, (i) => dO[i] / sdO[i]), zP = map(n, (i) => dP[i] / sdP[i]);
+    // «Реагувати на»: OBV, Ціна або OBV + Ціна (обидва), як у налаштуваннях Pine
+    const zE = map(n, (i) => (mode === 'price' ? zP[i] : mode === 'both' ? (fin(zO[i]) && fin(zP[i]) ? (Math.sign(zO[i]) === Math.sign(zP[i]) ? Math.sign(zO[i]) * Math.min(Math.abs(zO[i]), Math.abs(zP[i])) : 0) : NaN) : zO[i]));
     const aS = rma(TR, 10), aL = rma(TR, 100), c14 = rma(TR, 14), a14 = sma(c14, 50), adx = dmi(B, 14);
     const vA = sma(V, 6), vM = median(V, 168);
-    const o = { evL: arr(n, false), longStrong: arr(n, false), longWeak: arr(n, false), shortStrong: arr(n, false), shortWeak: arr(n, false), repL: arr(n, false), repS: arr(n, false), pair: arr(n, false), pairTop: arr(n, false), flat: arr(n, false), ma: prMa, ema200: e200, z: zO, obv, obvMa, sd: sdO };
+    const o = { evL: arr(n, false), longStrong: arr(n, false), longWeak: arr(n, false), shortStrong: arr(n, false), shortWeak: arr(n, false), repL: arr(n, false), repS: arr(n, false), pair: arr(n, false), pairTop: arr(n, false), flat: arr(n, false), ma: prMa, ema200: e200, z: zE, obv, obvMa, sd: sdO, sdP, mode, boxTop: arr(n), boxBot: arr(n), brk: arr(n, 0) };
     let armL = true, armS = true, lastImp = null;
     for (let i = 0; i < n; i++) {
-      const z = zO[i], z1 = back(zO, i, 1), flat = aS[i] / aL[i] < 0.8;
+      const z = zE[i], z1 = back(zE, i, 1), flat = aS[i] / aL[i] < 0.8;
       const atrRs = a14[i] > 0 ? c14[i] / a14[i] : 1, str = clamp01((adx[i] - 18) / 10) * 0.6 + clamp01((atrRs - 0.7) / 0.4) * 0.4;
       const okL = C[i] > prMa[i] && zP[i] >= 1 && str >= 0.75, okS = C[i] < prMa[i] && zP[i] <= -1 && str >= 0.75;
       const ok = fin(z) && fin(z1);
@@ -91,6 +94,28 @@
       let dec = 0; const atrp = c14[i] / C[i]; if (fin(atrp)) DEC18.forEach((e, k) => { if (atrp > e) dec = k + 1; });
       o.evL[i] = evL; o.longStrong[i] = mL && lS; o.longWeak[i] = mL && lW; o.shortStrong[i] = mS && sS; o.shortWeak[i] = mS && sW; o.repL[i] = evL && !mL; o.repS[i] = evS && !mS; o.flat[i] = flat;
       o.pair[i] = evL && lastImp !== null && i - lastImp <= 3; o.pairTop[i] = o.pair[i] && dec >= 8;
+    }
+    // канал флету (коробка): N=20, висота ≤ 3.1 ATR14, VHF ≤ 0.24, мін. 2 торкання кожного краю
+    const H = B.H, L = B.L, atr = rma(TR, 14), hh = highest(H, 20), ll = lowest(L, 20), path = sum(map(n, (i) => (i ? Math.abs(C[i] - C[i - 1]) : 0)), 20), hc = highest(C, 20), lc = lowest(C, 20);
+    let on = false, top = NaN, bot = NaN, age = 0;
+    for (let i = 0; i < n; i++) {
+      let inside = false;
+      if (on) {
+        if (C[i] > top + 0.1 * atr[i]) { o.brk[i] = 1; on = false; }
+        else if (C[i] < bot - 0.1 * atr[i]) { o.brk[i] = -1; on = false; }
+        else {
+          if (H[i] <= top + 0.25 * atr[i] && H[i] > top) top = H[i];
+          if (L[i] >= bot - 0.25 * atr[i] && L[i] < bot) bot = L[i];
+          if (++age > 300) on = false; else inside = true;
+        }
+      } else {
+        const hg = hh[i] - ll[i];
+        if (atr[i] > 0 && hg / atr[i] <= 3.1 && (hc[i] - lc[i]) / path[i] <= 0.24) {
+          let tt = 0, tb = 0; for (let k = 0; k < 20; k++) { if (H[i - k] >= hh[i] - 0.2 * hg) tt++; if (L[i - k] <= ll[i] + 0.2 * hg) tb++; }
+          if (tt >= 2 && tb >= 2) { on = true; top = hh[i]; bot = ll[i]; age = 20; inside = true; }
+        }
+      }
+      if (inside) { o.boxTop[i] = top; o.boxBot[i] = bot; }
     }
     return o;
   }
