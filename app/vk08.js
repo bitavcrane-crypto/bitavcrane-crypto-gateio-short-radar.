@@ -734,7 +734,7 @@
         const get = async (i, ms, n) => C.cleanCandles(parse(await lg(gate.url.candles(gate.base, sym, i, n)))).candles.filter((c) => c.t + ms <= Date.now());
         const a = await get('4h', 144e5, 1000), b = await get('1d', 864e5, 500);
         if (lv.dead) return; H4 = a; D1 = b; calcK(); req(); if (cur) info(cur.k);
-      } catch (e) { /* без старших ТФ: видно лише рівень 1 */ }
+      } catch (e) { htfAt = Date.now() - 30 * 60e3 + 20e3; /* не вдалося: повторити за 20 с, доки видно лише рівень 1 */ }
     }
     const fmtS = (v) => (Number.isFinite(v) ? (v > 0 ? '+' : '') + v : '0');
     const marks = (i) => {
@@ -973,7 +973,7 @@
         const v = Lv && li >= 0 ? Lv.lvl[li] : 0;
         x.fillText('VK22 Рівні: ', pad + 2, kTop - 4);
         x.fillStyle = v > 0 ? '#26a69a' : v < 0 ? '#ef5350' : colM;
-        x.fillText(!Lv ? 'замало свічок' : !v ? 'тихо' : 'РІВЕНЬ ' + Math.abs(v) + (v > 0 ? ' ВГОРУ' : ' ВНИЗ'), pad + 2 + x.measureText('VK22 Рівні: ').width, kTop - 4);
+        x.fillText((!Lv ? 'замало свічок' : !v ? 'тихо' : 'РІВЕНЬ ' + Math.abs(v) + (v > 0 ? ' ВГОРУ' : ' ВНИЗ')) + (Lv && tfMs < 144e5 && !(Lv.has4 && Lv.hasD) ? '  (4h/1D ще вантажаться)' : ''), pad + 2 + x.measureText('VK22 Рівні: ').width, kTop - 4);
         x.font = '11px system-ui,sans-serif';
       }
       // мітка поточної ціни справа
