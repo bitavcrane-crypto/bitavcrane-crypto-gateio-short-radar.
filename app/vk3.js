@@ -171,8 +171,7 @@
     const bm = new Map();
     if (btc && btc.length > 200) { const bc = btc.map((b) => +b.c), l = bc.map(Math.log), s = stdev(logret(bc), 168, true); btc.forEach((b, i) => bm.set(+b.t, Rk(l, s, i, 12))); }
     const M4 = h4 && h4.length ? htf(h4, 6, 168) : new Map(), MD = d1 && d1.length ? htf(d1, 5, 60) : new Map();
-    // Ваші налаштування VK22 Levels: середній ТФ 4h, «старший» ТФ 1h. Як у Pine, рівень 3 вимагає, щоб старший був більшим за середній, тому з такими налаштуваннями його не буває.
-    const T4 = 144e5, TD = 36e5, ok1 = tfMs < T4, ok2 = tfMs < TD && TD > T4;
+    const T4 = 144e5, TD = 864e5, ok1 = tfMs < T4, ok2 = tfMs < TD;
     const o = { raw: arr(n, 0), lvl: arr(n, 0), evUp: arr(n, false), evDn: arr(n, false), end: arr(n, false), turn: arr(n, 0), has4: false, hasD: false, hasBtc: bm.size > 0 };
     const R72 = map(n, (i) => Rk(lc, sd, i, 72));
     let lvl = 0, below = 0, lastUp = -1e9, lastDn = -1e9, lastTurn = -1e9, pu = false, pd = false, peak = 0, pTurn = false;
@@ -206,6 +205,24 @@
     return o;
   }
 
+  // Рівні завжди по 1h · 4h · 1D, хоч який графік: рахуємо на годинних свічках і переносимо на графік.
+  // Свічка графіка бере останню годинну, що вже закрилась на момент її закриття (без заглядання вперед).
+  function levelsFixed(bars, tfMs, h1, h4, d1, btc1h) {
+    const n = bars.length, o = { raw: arr(n, 0), lvl: arr(n, 0), evUp: arr(n, false), evDn: arr(n, false), end: arr(n, false), turn: arr(n, 0), has4: false, hasD: false };
+    if (!h1 || h1.length < 200) return o;
+    const L = levels(h1, 36e5, h4, d1, btc1h); o.has4 = L.has4; o.hasD = L.hasD; o.hasBtc = L.hasBtc; o.ready = true;
+    let j = -1, seen = -1;
+    for (let i = 0; i < n; i++) {
+      const close = +bars[i].t + tfMs;
+      while (j + 1 < h1.length && +h1[j + 1].t + 36e5 <= close) j++;
+      if (j < 0) continue;
+      o.raw[i] = L.raw[j]; o.lvl[i] = L.lvl[j];
+      for (let k = Math.max(seen + 1, 0); k <= j; k++) { if (seen < 0 && k < j) continue; if (L.evUp[k]) o.evUp[i] = true; if (L.evDn[k]) o.evDn[i] = true; if (L.end[k]) o.end[i] = true; if (L.turn[k]) o.turn[i] = L.turn[k]; }
+      seen = j;
+    }
+    return o;
+  }
+
   // ---------- сканер: стан на останній закритій свічці з VK18 v6 і VK22 v3 ----------
   function scan(bars, fresh) {
     const n = bars.length, a = v3(bars), b = v18(bars);
@@ -224,5 +241,5 @@
     for (let k = 0; k < Math.max(1, fresh) && n - 1 - k >= 0; k++) { const s = at(n - 1 - k); if (s) return { cls: s[0], tags: s[1], stateSince: k, stateT: +bars[n - 1 - k].t }; }
     return { cls: 'none', tags: [], stateSince: 0, stateT: +bars[n - 1].t };
   }
-  root.VK3 = { v3, v18, levels, scan, fvb };
+  root.VK3 = { v3, v18, levels, levelsFixed, scan, fvb };
 })(typeof window !== 'undefined' ? window : globalThis);

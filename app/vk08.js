@@ -677,10 +677,10 @@
       const al = 2 / (OBV_N + 1); let e = OB[0]; for (let i = 0; i < q; i++) { e = al * OB[i] + (1 - al) * e; OBM[i] = i >= OBV_N - 1 ? e : NaN; }
     }
     let BTm = null, BTarr = null, btState = 'load', btStarted = false;
-    let FV = null, A = null, Bx = null, Lv = null, H4 = [], D1 = [], htfAt = 0;
+    let lastHour = Date.now(), H1 = [], BT1 = [], FV = null, A = null, Bx = null, Lv = null, H4 = [], D1 = [], htfAt = 0;
     const isBtc = sym === 'BTC_USDT';
     function calcK() {
-      try { Lv = bars.length >= 200 ? root.VK3.levels(bars, tfMs, H4, D1, isBtc ? bars : BTarr) : null; } catch (e) { Lv = null; }
+      try { const h1 = tf === '1h' ? bars : H1; Lv = bars.length >= 30 ? root.VK3.levelsFixed(bars, tfMs, h1, H4, D1, isBtc ? h1 : BT1) : null; if (Lv && !Lv.ready) Lv = null; } catch (e) { Lv = null; }
     }
     const btSet = (list) => { // свічки BTC того ж таймфрейму: беремо лише закриті й лише останній безперервний відрізок (R рахується за номером свічки)
       if (!BTm) BTm = new Map();
@@ -728,13 +728,19 @@
       try { const dec = Math.max(0, ...bars.slice(-200).map((c) => (String(+(+c.c).toPrecision(12)).split('.')[1] || '').length)); FV = bars.length >= 30 ? root.VK3.fvb(bars, Math.pow(10, -dec)) : null; } catch (e) { FV = null; }
       calcK();
     }
+    // кожен таймфрейм вантажиться окремо й з'являється одразу; що не вдалося, пробуємо ще раз за 20 с
+    let htfBusy = false;
     async function loadHTF() {
-      htfAt = Date.now();
-      try {
-        const get = async (i, ms, n) => C.cleanCandles(parse(await lg(gate.url.candles(gate.base, sym, i, n)))).candles.filter((c) => c.t + ms <= Date.now());
-        const a = await get('4h', 144e5, 1000), b = [];
-        if (lv.dead) return; H4 = a; D1 = b; calcK(); req(); if (cur) info(cur.k);
-      } catch (e) { htfAt = Date.now() - 30 * 60e3 + 20e3; /* не вдалося: повторити за 20 с, доки видно лише рівень 1 */ }
+      if (htfBusy || lv.dead) return;
+      htfBusy = true; htfAt = Date.now(); let failed = false;
+      const get = async (s, i, ms, n) => C.cleanCandles(parse(await lg(gate.url.candles(gate.base, s, i, n)))).candles.filter((c) => c.t + ms <= Date.now());
+      const one = async (s, i, ms, n, put) => { try { const c = await get(s, i, ms, n); if (lv.dead) return; put(c); calcK(); req(); if (cur) info(cur.k); } catch (e) { failed = true; } };
+      const jobs = [one(sym, '4h', 144e5, 1000, (c) => { H4 = c; }), one(sym, '1d', 864e5, 500, (c) => { D1 = c; })];
+      if (tf !== '1h') jobs.push(one(sym, '1h', 36e5, 2000, (c) => { H1 = c; }));
+      if (!isBtc) jobs.push(one('BTC_USDT', '1h', 36e5, 2000, (c) => { BT1 = c; }));
+      await Promise.all(jobs);
+      htfBusy = false;
+      if (failed) htfAt = Date.now() - 30 * 60e3 + 20e3;
     }
     const fmtS = (v) => (Number.isFinite(v) ? (v > 0 ? '+' : '') + v : '0');
     const marks = (i) => {
@@ -971,9 +977,9 @@
         }
         x.fillStyle = colM; [3, 2, 1, 0, -1, -2, -3].forEach((v) => x.fillText(fmtS(v), cw + 6, ky(v) + 3));
         const v = Lv && li >= 0 ? Lv.lvl[li] : 0;
-        x.fillText('VK22 Рівні: ', pad + 2, kTop - 4);
+        x.fillText('VK22 Рівні (1h·4h·1D): ', pad + 2, kTop - 4);
         x.fillStyle = v > 0 ? '#26a69a' : v < 0 ? '#ef5350' : colM;
-        x.fillText((!Lv ? 'замало свічок' : !v ? 'тихо' : 'РІВЕНЬ ' + Math.abs(v) + (v > 0 ? ' ВГОРУ' : ' ВНИЗ')) + (Lv && tfMs < 144e5 && !Lv.has4 ? '  (4h ще вантажиться)' : ''), pad + 2 + x.measureText('VK22 Рівні: ').width, kTop - 4);
+        x.fillText((!Lv ? 'вантажиться (1h, 4h, 1D)' : !v ? 'тихо' : 'РІВЕНЬ ' + Math.abs(v) + (v > 0 ? ' ВГОРУ' : ' ВНИЗ')) + (Lv && tfMs < 144e5 && !(Lv.has4 && Lv.hasD && (Lv.hasBtc || isBtc)) ? '  (дані ще вантажаться)' : ''), pad + 2 + x.measureText('VK22 Рівні (1h·4h·1D): ').width, kTop - 4);
         x.font = '11px system-ui,sans-serif';
       }
       // мітка поточної ціни справа
@@ -1050,7 +1056,7 @@
         if (lv.dead) return;
         absorb(got, 'tick'); lv.at = at; lv.err = null;
         if (BTm && !isBtc) { try { const lastB = BTarr && BTarr.length ? BTarr[BTarr.length - 1].t : at - 3 * tfMs, nb = Math.max(2, Math.min(200, Math.ceil((at - lastB) / tfMs) + 1)); btSet(C.cleanCandles(parse(await lg(gate.url.candles(gate.base, 'BTC_USDT', tf, nb)))).candles.filter((c) => c.t + tfMs <= at)); calcK(); } catch (e) { /* BTC не оновився: лишається попереднє */ } }
-        if (Date.now() - htfAt > 30 * 60e3) loadHTF();
+        if (Date.now() - htfAt > 30 * 60e3 || Math.floor(Date.now() / 36e5) > Math.floor(lastHour / 36e5)) { lastHour = Date.now(); loadHTF(); }
       } catch (e) { lv.err = e.message; }
       finally { lv.busy = false; if (!lv.dead) status(); }
     };
@@ -1097,7 +1103,7 @@
     const defB = node.querySelector('[data-z="def"]'); if (defB) defB.textContent = m0() + ' св.';
     const ms = node.querySelector('.v18m');
     if (ms) { ms.value = root.VK3.mode || 'both'; ms.addEventListener('change', () => { root.VK3.mode = ms.value; LS.set('v18mode', ms.value); calc(); if (cur) info(cur.k); req(); }); }
-    info(null); draw(); loadDeep().then(() => { loadHTF(); startBtc(); }, () => { loadHTF(); startBtc(); });
+    info(null); draw(); loadDeep().then(() => loadHTF(), () => loadHTF());
     return lv;
   }
 
