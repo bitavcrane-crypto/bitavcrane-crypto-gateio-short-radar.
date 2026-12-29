@@ -171,7 +171,8 @@
     const bm = new Map();
     if (btc && btc.length > 200) { const bc = btc.map((b) => +b.c), l = bc.map(Math.log), s = stdev(logret(bc), 168, true); btc.forEach((b, i) => bm.set(+b.t, Rk(l, s, i, 12))); }
     const M4 = h4 && h4.length ? htf(h4, 6, 168) : new Map(), MD = d1 && d1.length ? htf(d1, 5, 60) : new Map();
-    const T4 = 144e5, TD = 864e5, ok1 = tfMs < T4, ok2 = tfMs < TD;
+    // Ваші налаштування VK22 Levels: середній ТФ 4h, «старший» ТФ 1h. Як у Pine, рівень 3 вимагає, щоб старший був більшим за середній, тому з такими налаштуваннями його не буває.
+    const T4 = 144e5, TD = 36e5, ok1 = tfMs < T4, ok2 = tfMs < TD && TD > T4;
     const o = { raw: arr(n, 0), lvl: arr(n, 0), evUp: arr(n, false), evDn: arr(n, false), end: arr(n, false), turn: arr(n, 0), has4: false, hasD: false, hasBtc: bm.size > 0 };
     const R72 = map(n, (i) => Rk(lc, sd, i, 72));
     let lvl = 0, below = 0, lastUp = -1e9, lastDn = -1e9, lastTurn = -1e9, pu = false, pd = false, peak = 0, pTurn = false;
