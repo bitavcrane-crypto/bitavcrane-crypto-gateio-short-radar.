@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Крипто-дослідник</title>
+<meta name="description" content="Дослідницький агент для USDT-ф'ючерсів: сигнали LONG/SHORT, лише аналітика, без торгівлі">
+<meta name="theme-color" content="#0f1513">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src https://api.etherscan.io 'self' https://api.gateio.ws https://fapi.binance.com https://api.bybit.com https://www.okx.com https://api.binance.com https://api.mexc.com; manifest-src 'self'; worker-src 'self'">
+<style>
+:root{--bg:#0f1513;--panel:#172019;--panel2:#1d2822;--line:#2b3a32;--ink:#e6ede8;--muted:#9fb0a6;--acc:#7fd1b0;--short:#ff8a7a;--long:#7fd38f;--warn:#f0c36a;--hot:#ff6b5a;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{padding:env(safe-area-inset-top) max(12px,env(safe-area-inset-right)) calc(76px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+.wrap{max-width:980px;margin:auto}
+header{display:flex;align-items:center;gap:10px;padding:14px 0 8px;flex-wrap:wrap}
+header h1{font-size:19px;margin:0;font-weight:700;letter-spacing:.2px}
+.tag{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:2px 9px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 12px}
+.chip{border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:99px;padding:7px 13px;font:inherit;font-size:14px;cursor:pointer;min-height:38px}
+.chip[aria-pressed=true]{background:var(--acc);color:#0b1511;border-color:var(--acc);font-weight:600}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--muted);margin-left:6px;vertical-align:middle}
+.dot.ok{background:var(--long)}.dot.bad{background:var(--short)}
+nav.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--panel);border-top:1px solid var(--line);display:flex;padding:6px max(8px,env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));z-index:5}
+nav.tabs button{flex:1;background:none;border:0;color:var(--muted);font:inherit;font-size:13px;padding:8px 4px;border-radius:10px;min-height:48px;cursor:pointer}
+nav.tabs button[aria-selected=true]{color:var(--ink);background:var(--panel2);font-weight:600}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
+label{font-size:13px;color:var(--muted);display:grid;gap:4px}
+input,select{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:9px 10px;font:inherit;min-height:42px;width:100%}
+.btn{background:var(--acc);color:#0b1511;border:0;border-radius:10px;padding:10px 16px;font:inherit;font-weight:700;cursor:pointer;min-height:44px}
+.btn.ghost{background:transparent;color:var(--acc);border:1px solid var(--line);font-weight:600}
+.btn:disabled{opacity:.5}
+.muted{color:var(--muted)}.small{font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.kv{background:var(--panel2);border-radius:10px;padding:8px 10px;min-width:0}
+.kv b{display:block;font-family:var(--mono);font-size:15px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.kv span{font-size:12px;color:var(--muted)}
+.card{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--panel2);margin-bottom:8px;cursor:pointer;width:100%;text-align:left;color:inherit;font:inherit}
+.card:focus-visible,.chip:focus-visible,.btn:focus-visible,nav.tabs button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.sym{font-weight:700;font-family:var(--mono)}
+.pill{display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:99px}
+.t-hot{background:#4a1d18;color:#ffb3a8}.t-warm{background:#433313;color:#f6d389}.t-watch{background:#1f3328;color:#a9e3c4}.t-none{background:#232b27;color:var(--muted)}
+.bar{height:6px;background:#26322c;border-radius:9px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%}
+.short{color:var(--short)}.long{color:var(--long)}
+ul.ev{list-style:none;padding:0;margin:0;display:grid;gap:4px}
+ul.ev li{display:grid;grid-template-columns:44px minmax(0,1fr);gap:8px;font-size:14px}
+ul.ev li b{font-family:var(--mono);text-align:right}
+.st{font-family:var(--mono);font-size:12px;padding:1px 7px;border-radius:6px;background:#26322c}
+.st.VERIFIED_LIVE{color:var(--long)}.st.STALE,.st.SYNTHETIC{color:var(--warn)}.st.UNAVAILABLE,.st.INVALID{color:var(--short)}.st.MISSING{color:var(--muted)}
+table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.tbl{overflow-x:auto}
+canvas{width:100%;height:240px;display:block;background:var(--panel2);border-radius:10px}
+.note{border-left:3px solid var(--warn);padding:8px 12px;background:#2a2617;border-radius:8px;color:#f3e1b0;font-size:14px}
+.err{border-left:3px solid var(--short);padding:8px 12px;background:#2c1a18;border-radius:8px;color:#ffc9c1;font-size:14px}
+.prog{font-size:13px;color:var(--muted);min-height:20px}
+h2{font-size:17px;margin:0 0 10px}h3{font-size:15px;margin:14px 0 8px}
+.flex{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.spacer{flex:1}
+details.hlp{background:var(--panel);border:1px solid var(--line);border-radius:14px;margin-bottom:10px;padding:0 14px}
+details.hlp>summary{cursor:pointer;font-weight:700;font-size:16px;padding:12px 0;min-height:48px;list-style:none;display:flex;align-items:center;gap:8px}
+details.hlp>summary::-webkit-details-marker{display:none}
+details.hlp>summary::before{content:"▸";color:var(--acc);display:inline-block;transition:transform .15s}
+details.hlp[open]>summary::before{transform:rotate(90deg)}
+details.hlp[open]{padding-bottom:12px}details.hlp[open]>summary{border-bottom:1px solid var(--line);margin-bottom:6px}
+ul.hl{padding-left:18px;margin:6px 0;display:grid;gap:6px;font-size:14px}
+ul.lg{list-style:none;padding:0;margin:6px 0;display:grid;gap:8px;font-size:14px}
+ul.lg li{display:grid;grid-template-columns:30px minmax(0,1fr);gap:8px;align-items:start}
+ul.lg svg{width:30px;height:18px;display:block;margin-top:1px}
+.tg{display:inline-block;font-family:var(--mono);font-size:11px;line-height:1;padding:4px 5px;border-radius:6px;background:#26322c;color:var(--muted)}
+.tg.on{background:#1f3328;color:#a9e3c4}.tg.dn{background:#4a1d18;color:#ffb3a8}
+.vb{display:inline-block;padding:2px 8px;border-radius:7px;color:#fff;font-weight:600;font-size:13px}.vb.bad{background:#7a1f1f}.vb.good{background:#155c35}.vb.flat{background:#3a4050}.vb.warn{background:#8a5a00}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Крипто-дослідник</h1><span class="tag">лише аналітика, без торгівлі</span>
+  <span class="spacer"></span><span class="small muted" id="clock"></span>
+</header>
+<div class="chips" id="exchips" role="group" aria-label="Біржа"></div>
+
+<section id="tab-pump">
+  <div class="panel">
+    <h2>Старт пампу</h2>
+    <p class="small muted">Та сама логіка, що в індикаторі «Крипто-дослідник» у TradingView (модуль 5). Монети: топ ф’ючерсів Gate за обсягом 24 год. Свічки 1 год з Gate, рахуються лише закриті свічки, тому новий сигнал з’являється після закриття години. Автоскан працює, поки застосунок відкритий.</p>
+    <div class="row">
+      <label style="flex:1 1 110px">Скільки монет<input id="p-topn" type="number" min="10" max="150" value="60" inputmode="numeric"></label>
+      <label style="flex:1 1 110px">Сигнали за останні, год<input id="p-fresh" type="number" min="1" max="48" value="6" inputmode="numeric"></label>
+      <label style="flex:1 1 150px">Відкритий інтерес<select id="p-src"><option value="binance">Binance (якщо є)</option><option value="gate">Gate</option></select></label>
+      <button class="btn" id="p-btn" type="button">Сканувати зараз</button>
+    </div>
+    <div class="flex" style="margin-top:10px">
+      <label class="flex small" style="display:flex"><input type="checkbox" id="p-auto" style="width:auto;min-height:auto"> Автоскан кожні 5 хв</label>
+      <label class="flex small" style="display:flex"><input type="checkbox" id="p-notif" style="width:auto;min-height:auto"> Сповіщення про нові сигнали</label>
+    </div>
+    <p class="prog" id="p-prog" aria-live="polite">Натисніть «Сканувати зараз».</p>
+  </div>
+  <div id="p-res"></div>
+</section>
+
+<section id="tab-analyze" hidden>
+  <div class="panel">
+    <div class="row">
+      <label style="flex:1 1 200px">Монета (контракт)<input id="symin" list="symlist" placeholder="Напр. BTC" autocomplete="off" spellcheck="false"></label>
+      <datalist id="symlist"></datalist>
+      <button class="btn" id="anbtn" type="button">Аналізувати</button>
+    </div>
+    <p class="prog" id="anprog" aria-live="polite"></p>
+  </div>
+  <div id="anres"></div>
+</section>
+
+<section id="tab-help" hidden>
+  <div class="panel">
+    <h2>Довідка</h2>
+    <p>Застосунок читає лише публічні ринкові дані бірж. Він не має доступу до вашого акаунта, не просить API-ключів біржі і не може відкрити, змінити чи закрити угоду. Рішення ви приймаєте й виконуєте самі. Ключі Etherscan і Nansen для блоку «Кити й команда» зберігаються лише у вашому браузері.</p>
+    <p class="note">Сигнали є дослідницькими орієнтирами, а не порадою. Формули VK07 і VK тут на історії не перевірялись.</p>
+    <p class="small muted">Натисніть на розділ, щоб розгорнути його.</p>
+  </div>
+  <details class="hlp" id="h-vk07">
+    <summary>VK07: вхід LONG / SHORT</summary>
+    <h3>Що шукає формула</h3>
+    <ul class="hl"><li><b>FVG</b> (розрив): три свічки поспіль, і між тінню першої та третьої лишився «пробіл», де ціна не торгувалась. Формула пам’ятає до 120 розривів, кожен живе 60 свічок.</li><li><b>IFVG</b> (пробиття розриву): ціна <i>закрилась</i> за протилежним краєм розриву. Розрив униз пробито вгору: <b class="long">LONG</b>. Розрив угору пробито вниз: <b class="short">SHORT</b>.</li><li><b>Фільтр якості</b> (Balanced): розрив не менше 0.25 ATR, тіло свічки не менше 50% її довжини, свічка не менше 0.6 ATR, пробиття із запасом 0.05 ATR. Слабкі розриви відкидаються.</li><li><b>Фільтр флету</b>: сила руху = ADX (вага 60%) + ATR проти свого середнього за 50 свічок (вага 40%). Нижче 25% ринок вважається флетом, і сигналу немає.</li><li><b>Одна угода за раз</b>: поки попередня не закрилась тейком чи стопом, нові сигнали пропускаються.</li><li><b>Рівні</b>: вхід на лінії IFVG (край пробитого розриву), стоп 1.5 ATR від входу, тейк 3R, тобто втричі далі від входу, ніж стоп. Це змінюється в «Налаштування формули».</li></ul>
+    <h3>Картка монети</h3>
+    <ul class="hl"><li><span class="pill t-watch long">LONG</span> / <span class="pill t-hot short">SHORT</span>: напрям угоди.</li><li><span class="pill t-none">клас A</span>: наскільки сильно рухався ринок у момент сигналу. A: сильно (від 75%), B: помірно (від 50%), C: слабко (від 25%).</li><li><span class="new">НОВИЙ</span>: ви цей сигнал ще не бачили.</li><li><b>Сигнал 10.12, 13:00 (2 св. тому)</b>: коли закрилась сигнальна свічка.</li><li>Статус: <span style="color:var(--warn)">угода відкрита</span>, <span class="long">тейк досягнуто</span> або <span class="short">стоп спрацював</span>. Враховується й поточна, ще не закрита свічка.</li><li><b>Вхід / Стоп / Тейк</b>: ціни рівнів.</li><li><b>Число справа</b> (<span class="long">+0.31%</span>): скільки ціна пройшла від входу в бік угоди. Мінус означає рух проти угоди.</li><li><b>стиснення</b>: смуги Боллінджера всередині каналу Кельтнера, ринок затих, часто перед сильним рухом. <b>Вихід зі стиснення вгору / вниз</b>: стиснення щойно скінчилось, імпульс у цей бік.</li></ul>
+    <h3>Графік (останні 120 свічок)</h3>
+    <ul class="lg"><li><svg viewBox="0 0 30 18" aria-hidden="true"><path d="M15 3 L22 15 L8 15 Z" fill="#7fd38f"/></svg><span>Зелений трикутник під свічкою з підписом LONG: сигнал на вхід у LONG.</span></li><li><svg viewBox="0 0 30 18" aria-hidden="true"><path d="M8 3 L22 3 L15 15 Z" fill="#ff8a7a"/></svg><span>Червоний трикутник над свічкою з підписом SHORT: сигнал на вхід у SHORT.</span></li><li><svg viewBox="0 0 30 18" aria-hidden="true"><circle cx="15" cy="9" r="4.5" fill="#7fd38f" opacity="1"/></svg><span>Зелений кружок: тут угода закрилась по тейку (стоїть на ціні закриття свічки).</span></li><li><svg viewBox="0 0 30 18" aria-hidden="true"><circle cx="15" cy="9" r="4.5" fill="#ff8a7a" opacity="1"/></svg><span>Червоний кружок: тут угода закрилась по стопу.</span></li><li><svg viewBox="0 0 30 18" aria-hidden="true"><line x1="2" y1="9" x2="14" y2="9" stroke="#fff" stroke-width="2" stroke-dasharray="2 3"/><line x1="14" y1="9" x2="28" y2="9" stroke="#fff" stroke-width="2"/></svg><span>Біла лінія: вхід останнього сигналу (пунктир до сигналу, суцільна після нього).</span></li><li><svg viewBox="0 0 30 18" aria-hidden="true"><line x1="2" y1="9" x2="28" y2="9" stroke="#ff8a7a" stroke-width="2" stroke-dasharray="6 4"/></svg><span>Червона штрихова лінія: стоп.</span></li><li><svg viewBox="0 0 30 18" aria-hidden="true"><line x1="2" y1="9" x2="28" y2="9" stroke="#7fd38f" stroke-width="2" stroke-dasharray="6 4"/></svg><span>Зелена штрихова лінія: тейк.</span></li><li><svg viewBox="0 0 30 18" aria-hidden="true"><line x1="15" y1="1" x2="15" y2="17" stroke="#7fd38f" opacity=".5"/><rect x="11" y="5" width="8" height="8" fill="#7fd38f" opacity=".5"/></svg><span>Напівпрозора остання свічка ще не закрита. Сигнали рахуються лише на закритих свічках, як у TradingView.</span></li></ul>
+  </details>
+  <details class="hlp" id="h-vk08">
+    <summary>VK: VK18 v6 + VK22 v3 + VK22 Рівні</summary>
+    <p class="small">Три ваші індикатори з TradingView. Графік відкривається натисканням на картку монети.</p>
+    <ul class="hl"><li><b>VK18 v6</b>: зелений трикутник вгору, червоний вниз (великий = сильний). Синя лінія EMA21 — та, по якій ви ставите стоп.</li><li><b>VK22 v3</b>: A★, A, B — старт пампу; C — ймовірно пізно; РОЗВОРОТ? — відкат від піка; ✕ — тренд зламано.</li><li><b>ПАРА</b>: VK18 і VK22 збіглись на лонг.</li><li><b>OBV</b>: без змін.</li><li><b>VK22 Рівні</b>: 1 — лише 1h, 2 — ще 4h, 3 — ще й 1D. Це радар, а не точка входу.</li></ul>
+    <p class="small muted">Дані Gate. У TradingView на Binance цифри можуть трохи відрізнятись. Зони FVB з VK18 тут не малюються.</p>
+  </details>
+  <details class="hlp" id="h-wh">
+    <summary>🐋 Кити й команда (під графіком VK)</summary>
+    <p class="small">Блок бере адресу токена з Gate і шукає перекази в блокчейні через Etherscan (Ethereum, BNB, Base, Arbitrum та інші EVM-мережі) і Nansen (мітки бірж, китів і смарт-грошей у будь-яких мережах). Пошук запускає кнопка «Шукати рухи», результат тримається 15 хв. Кнопка «🐋 Кити й команда» біля «Сканувати зараз» відкриває пошук для будь-якої монети.</p>
+    <h3>🧭 Що відбувається (блок угорі)</h3>
+    <p class="small">Пояснення ситуації з монетою, а не лише список переказів. Формула зводить разом ончейн-перекази (Etherscan, Nansen), ціну й обсяг Gate і ф’ючерси Gate: відкритий інтерес (OI), funding, співвідношення лонгів і шортів, ліквідації за 24 год.</p>
+    <ul class="hl"><li><b>Заголовок</b>: головна сцена. <span class="vb bad">Памп під продаж команди</span> — ціна росте, а команда заводить токени на біржу. <span class="vb bad">Команда готує продаж</span>, <span class="vb bad">Розпродаж у ріст</span>, <span class="vb bad">Тиск продажу</span> — монети несуть на біржі. <span class="vb good">Накопичення на просадці</span>, <span class="vb good">Ріст з підтримкою</span> — монети виводять з бірж. <span class="vb warn">Токени у маркетмейкера</span>, <span class="vb warn">Команда розпорошує токени</span>, <span class="vb warn">Рух ф’ючерсами, ончейн тихо</span> — підготовка або рух без реальних грошей у блокчейні. <span class="vb flat">Кити переставляють позиції</span>, <span class="vb flat">Спокій</span>.</li><li><b>Три шкали 0–100</b>: <span style="color:#e5484d">Тиск продажу</span>, <span style="color:#2fbf71">Накопичення</span>, <span style="color:#f59e0b">Маніпуляція</span>. Від 50 на маніпуляції з’являється позначка «⚠ ознаки маніпуляції».</li><li><b>Список фактів</b>: 🔴 на продаж, 🟢 на купівлю, 🟠 тривожна ознака, ⚪ контекст. Кожен рядок пояснює, що це означає.</li><li><b>Як ціна реагувала</b>: середня зміна ціни за 4 год (на 4h і 1d — за 24 год) після заводів на біржу і після виводів на цьому графіку.</li><li><b>Що далі</b>: на що дивитись, щоб сценарій підтвердився або зламався.</li><li><b>Як рахується</b>: розгорніть, щоб побачити ваги кожної ознаки.</li></ul>
+    <p class="small muted">Це опис ситуації, а не порада купувати чи продавати.</p>
+    <h3>Картки</h3>
+    <ul class="hl"><li><b>Завели на біржі / Вивели з бірж (24 год)</b>: сума в $; нижче та сама сума за весь графік у $ і в токенах.</li><li><b>Нетто на біржі</b>: плюс — більше завели (продаж), мінус — більше вивели.</li><li><b>Команда → біржа</b>: скільки команда завела на біржі. <b>Інші рухи команди</b>: її перекази не на біржу; поруч кількість гаманців команди.</li><li><b>Кити</b>: великі перекази між звичайними гаманцями від порогу (за замовчуванням $50K).</li><li><b>Таблиця Nansen</b> (якщо є ключ): нетто-потік за 24 год і 7 днів. Для бірж плюс означає, що токени заходять на біржі. Для китів, смарт-трейдерів, топ PnL, публічних осіб і свіжих гаманців плюс означає, що група набирає токен, мінус — позбувається.</li></ul>
+    <h3>Графік (темний фон)</h3>
+    <ul class="lg"><li><svg viewBox="0 0 30 18" aria-hidden="true"><path d="M8 3 L22 3 L15 15 Z" fill="#ff3b3b"/></svg><span>Червоний трикутник вістрям униз над свічкою: токени завели <b>на біржу</b> (можливий продаж).</span></li><li><svg viewBox="0 0 30 18" aria-hidden="true"><path d="M8 3 L22 3 L15 15 Z" fill="#b04cff"/></svg><span>Фіолетовий трикутник над свічкою: на біржу завела <b>команда</b>. Найнебезпечніша позначка.</span></li><li><svg viewBox="0 0 30 18" aria-hidden="true"><path d="M15 3 L22 15 L8 15 Z" fill="#18c964"/></svg><span>Зелений трикутник вістрям угору під свічкою: токени <b>вивели з біржі</b> (часто накопичення).</span></li><li><svg viewBox="0 0 30 18" aria-hidden="true"><path d="M15 2 L21 9 L15 16 L9 9 Z" fill="#b04cff"/></svg><span>Фіолетовий ромб на ціні закриття: інші перекази гаманців команди (не на біржу).</span></li><li><svg viewBox="0 0 30 18" aria-hidden="true"><circle cx="15" cy="9" r="7" fill="#409cff" opacity="0.85"/></svg><span>Синє коло посередині свічки: великий переказ <b>кита</b>. Не плутайте з маленьким синім кружком IFVG ↑ на графіку VK08 вище.</span></li><li><svg viewBox="0 0 30 18" aria-hidden="true"><path d="M3 6 L9 6 L6 11 Z" fill="#ff3b3b"/><path d="M13 2 L28 2 L20.5 15 Z" fill="#ff3b3b"/></svg><span>Розмір фігури показує суму в $: що більша фігура, то більша сума.</span></li><li><svg viewBox="0 0 30 18" aria-hidden="true"><rect x="1" y="3" width="28" height="12" rx="2" fill="#14161c" stroke="#555"/><text x="15" y="12.5" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">$</text></svg><span>Підписи «▼ на біржу $120K», «▲ з біржі», «⚠ команда→біржа», «◆ команда» стоять на 6 свічках з найбільшими сумами.</span></li><li><svg viewBox="0 0 30 18" aria-hidden="true"><line x1="1" y1="9" x2="29" y2="9" stroke="#9fb0a6" opacity=".5"/><rect x="4" y="2" width="5" height="7" fill="#ff3b3b"/><rect x="12" y="4" width="5" height="5" fill="#b04cff"/><rect x="20" y="9" width="5" height="7" fill="#18c964"/></svg><span>Нижня панель «Біржі»: червоний стовпчик угору — завели на біржі (фіолетовий, якщо це команда), зелений униз — вивели.</span></li></ul>
+    <p class="small">Наведіть мишку або торкніться свічки: під графіком з’явиться список переказів у ній.</p>
+    <h3>Таблиця переказів</h3>
+    <ul class="hl"><li><b>Що</b>: <span style="color:#ff6b6b">→ біржа</span> (завели), <span style="color:#2fbf71">біржа →</span> (вивели), <span style="color:#b56cff">команда</span>, <span style="color:#b56cff">команда → біржа</span>, <span style="color:#4a9eff">кит</span>.</li><li><b>$</b> зі знаком ≈: переказ старший за графік, тому сума в $ приблизна.</li><li><b>Звідки → куди</b>: назва біржі або мітка Nansen, інакше скорочена адреса. <b>tx</b> відкриває транзакцію в оглядачі мережі.</li></ul>
+    <h3>Хто така «команда»</h3>
+    <p class="small">Це оцінка, а не точна мітка: деплоєр контракту плюс до 15 перших отримувачів токенів після мінту. Пули й роутери, що роблять сотні переказів, відкидаються. Nansen може додати свої мітки (treasury, vesting, team тощо). Гаманець, який лише отримує токени й пересилає їх на гарячий гаманець біржі, вважається депозитною адресою біржі.</p>
+    <h3>Налаштування ⚙</h3>
+    <p class="small">Ключ Etherscan (безкоштовний: etherscan.io → API Keys), ключ Nansen, скільки останніх переказів брати з Etherscan (за замовчуванням 3000), свої адреси бірж рядками «0x… = Назва». Поріг кита задається у вікні пошуку («кит від $»).</p>
+    <p class="small muted">Не працює для нативних монет без токена (BTC, SOL тощо). Мережі без Etherscan (Solana, Tron, Sui) потребують ключа Nansen.</p>
+  </details>
+  <details class="hlp" id="h-an">
+    <summary>Аналіз: оцінка 0–100 і схема A–F</summary>
+    <p class="small">Оцінку рахує вкладка «Аналіз». Та сама оцінка стоїть на картках VK08, а кнопка «Повний аналіз» у VK07 і VK08 відкриває її повністю.</p>
+    <h3>Як рахується оцінка</h3>
+    <p class="small">Таймфрейм 15 хв, фільтр 1 год. Для SHORT плюс дають: памп, відрив від VWAP в ATR, високий RSI, ведмежа дивергенція, високий funding, перевага лонг-акаунтів, ріст OI разом із ціною, падіння OI від піку біля максимуму, кульмінаційний обсяг, верхні тіні, продажі в стакані й у потоці угод, закриття під EMA20 з нижчим максимумом. Мінус дають: від’ємний funding, памп, що триває, висхідний тренд 1 год. LONG рахується дзеркально. Впевненість нижча, коли частини даних немає.</p>
+    <h3>Схема ринку A–F</h3>
+    <p class="small">Береться зміна ціни й відкритого інтересу (OI) за 4 години: ціна зрушила більше ніж на ±1%, OI більше ніж на ±2%.</p>
+    <div class="tbl" id="schemetbl"></div>
+    <p class="small">«+» після букви (A+, C+): натовп перегрітий у бік руху. Натовп у лонгах: funding вище +0.01% або лонг-акаунтів помітно більше звичного. Натовп у шортах: funding нижче −0.01% або шорт-акаунтів помітно більше звичного.</p>
+  </details>
+  <details class="hlp" id="h-st">
+    <summary>Статуси даних</summary>
+    <table><tbody>
+      <tr><td><span class="st VERIFIED_LIVE">VERIFIED_LIVE</span></td><td>Отримано щойно з біржі, останній запис свіжий.</td></tr>
+      <tr><td><span class="st STALE">STALE</span></td><td>Отримано, але останній запис застарілий.</td></tr>
+      <tr><td><span class="st INVALID">INVALID</span></td><td>Дані не пройшли перевірку, наприклад high нижче low.</td></tr>
+      <tr><td><span class="st UNAVAILABLE">UNAVAILABLE</span></td><td>Біржа не відповіла, повернула помилку або спрацював ліміт.</td></tr>
+      <tr><td><span class="st MISSING">MISSING</span></td><td>Біржа не надає цих даних публічно, або ця версія їх не підтримує.</td></tr>
+      <tr><td><span class="st SYNTHETIC">SYNTHETIC</span></td><td>Штучні дані, лише в тестах.</td></tr>
+    </tbody></table>
+  </details>
+  <details class="hlp" id="h-fields">
+    <summary>Що означає кожне поле</summary>
+    <div class="tbl" id="fields"></div>
+  </details>
+  <details class="hlp" id="h-no">
+    <summary>Чого тут немає</summary>
+    <p class="small">Машинного навчання, бектестів, серверного збору історії, повної історії стакана (тут лише REST-знімок) і автоматичної торгівлі. Це частини основного Python-проєкту.</p>
+  </details>
+  <p class="small muted" id="ver"></p>
+</section>
+</div>
+<nav class="tabs" role="tablist">
+  <button role="tab" data-tab="pump" aria-selected="true" type="button">Пампи</button>
+  <button role="tab" data-tab="analyze" aria-selected="false" type="button">Аналіз</button>
+  <button role="tab" data-tab="help" aria-selected="false" type="button">Довідка</button>
+</nav>
+<script src="core.js"></script>
+<script src="app.js"></script>
+<script src="pump.js"></script>
+<script src="vk07.js"></script>
+<script src="vk3.js"></script>
+<script src="vk08.js"></script>
+<script src="claude.js"></script>
+  <script src="whales.js"></script>
+  <script src="claude-link.js"></script>
+</body>
+</html>
