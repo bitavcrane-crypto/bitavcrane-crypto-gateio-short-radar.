@@ -396,7 +396,7 @@
   ['w-tf', 'w-topn'].forEach((id) => $(id).addEventListener('change', () => { save(id); if (id === 'w-tf') st.ctf = null; if (st.last) run(); if (id === 'w-tf' && st.one) searchRun(st.one.q); }));
   const opts = () => ({});
 
-  root.VK3.mode = LS.get('v18mode', 'obv');
+  root.VK3.mode = LS.get('v18mode', 'both');
 
   // ---------- сканування ----------
   const st = { busy: false, timer: null, live: null, data: null, last: null, seen: LS.get('seen', {}), open: null, since: LS.get('notifAt', 0), deep: {}, enrP: null, enrTxt: '', one: null, qTok: 0, ctf: null, cTok: 0 }; // ctf: {sym, tf} — свій таймфрейм відкритого графіка
@@ -677,7 +677,7 @@
       for (let i = 0; i < q; i++) { sum += OB[i]; if (i >= OBV_N) sum -= OB[i - OBV_N]; OBM[i] = i >= OBV_N - 1 ? sum / OBV_N : NaN; }
     }
     let BTm = null, BTarr = null, btState = 'load', btStarted = false;
-    let A = null, Bx = null, Lv = null, H4 = [], D1 = [], htfAt = 0;
+    let FV = null, A = null, Bx = null, Lv = null, H4 = [], D1 = [], htfAt = 0;
     const isBtc = sym === 'BTC_USDT';
     function calcK() {
       try { Lv = bars.length >= 200 ? root.VK3.levels(bars, tfMs, H4, D1, isBtc ? bars : BTarr) : null; } catch (e) { Lv = null; }
@@ -726,6 +726,7 @@
     function calc() {
       try { calcObv(); } catch (e) { OB = null; OBM = null; }
       try { A = bars.length >= 30 ? root.VK3.v3(bars) : null; Bx = bars.length >= 30 ? root.VK3.v18(bars) : null; } catch (e) { A = null; Bx = null; }
+      try { const dec = Math.max(0, ...bars.slice(-200).map((c) => (String(+(+c.c).toPrecision(12)).split('.')[1] || '').length)); FV = bars.length >= 30 ? root.VK3.fvb(bars, Math.pow(10, -dec)) : null; } catch (e) { FV = null; }
       calcK();
     }
     async function loadHTF() {
@@ -798,11 +799,20 @@
       {
         const last = Math.min(z, bars.length - 1);
         const line = (ser, col, wd) => { if (!ser) return; x.strokeStyle = col; x.lineWidth = wd; x.beginPath(); let pen = false; for (let i = a; i <= last; i++) { const v = ser[i]; if (!Number.isFinite(v)) { pen = false; continue; } if (pen) x.lineTo(cx(i), y(v)); else { x.moveTo(cx(i), y(v)); pen = true; } } x.stroke(); x.lineWidth = 1; };
+        if (FV) {
+          let bt = 0, st2 = 0; FV.zones.forEach((q2) => { if (q2.active) { if (q2.dir === 1) bt += q2.bv + q2.sv; else st2 += q2.bv + q2.sv; } });
+          for (const zn of FV.zones) {
+            const end = zn.active ? cnt() - 1 : zn.i1, x0 = cx(zn.i0), x1 = zn.active ? cw : cx(end); if (x1 < pad || x0 > cw) continue;
+            const rgb = zn.dir === 1 ? '56,142,60' : '233,30,99', yt = y(zn.top), yb = y(zn.btm), ym = y((zn.top + zn.btm) / 2), tot = zn.bv + zn.sv;
+            x.fillStyle = 'rgba(' + rgb + ',' + (zn.active ? 0.14 : 0.07) + ')'; x.fillRect(x0, yt, x1 - x0, yb - yt);
+            if (tot > 0) { const span = cx(end) - x0; x.fillStyle = 'rgba(0,150,136,' + (zn.active ? 0.3 : 0.18) + ')'; x.fillRect(x0, yt, span * zn.bv / tot, ym - yt); x.fillStyle = 'rgba(244,67,54,' + (zn.active ? 0.3 : 0.18) + ')'; x.fillRect(x0, ym, span * zn.sv / tot, yb - ym); }
+            x.strokeStyle = 'rgba(' + rgb + ',' + (zn.active ? 0.85 : 0.5) + ')'; x.setLineDash([5, 4]); x.beginPath(); x.moveTo(x0, ym); x.lineTo(x1, ym); x.stroke(); x.setLineDash([]);
+            const side = zn.dir === 1 ? bt : st2;
+            if (zn.active && tot > 0 && side > 0 && ym > pTop && ym < pBot) { const txt = fN(tot) + ' (' + Math.round(100 * tot / side) + '%)'; x.fillStyle = 'rgb(' + rgb + ')'; x.fillText(txt, cw - x.measureText(txt).width - 3, ym - 3); }
+          }
+        }
         if (Bx) {
-          x.fillStyle = 'rgba(240,192,70,.12)';
-          for (let i = a; i <= last; i++) if (Number.isFinite(Bx.boxTop[i])) x.fillRect(cx(i) - w / 2, y(Bx.boxTop[i]), w + 0.5, y(Bx.boxBot[i]) - y(Bx.boxTop[i]));
-          line(Bx.boxTop, '#f0c040', 1.5); line(Bx.boxBot, '#f0c040', 1.5);
-          for (let i = a; i <= last; i++) if (Bx.brk[i]) { const up = Bx.brk[i] > 0, X = cx(i), Y = up ? y(bars[i].l) + 16 : y(bars[i].h) - 16; x.fillStyle = up ? '#00bcd4' : '#ff9800'; x.beginPath(); x.moveTo(X, Y - 5); x.lineTo(X + 4, Y); x.lineTo(X, Y + 5); x.lineTo(X - 4, Y); x.fill(); }
+          if (0) for (let i = a; i <= last; i++) if (Bx.brk[i]) { const up = Bx.brk[i] > 0, X = cx(i), Y = up ? y(bars[i].l) + 16 : y(bars[i].h) - 16; x.fillStyle = up ? '#00bcd4' : '#ff9800'; x.beginPath(); x.moveTo(X, Y - 5); x.lineTo(X + 4, Y); x.lineTo(X, Y + 5); x.lineTo(X - 4, Y); x.fill(); }
           if (Bx.mode !== 'obv') [[1, '#7fd38f66'], [-1, '#ff8a7a66'], [2, '#00e676b3'], [-2, '#ff1744b3']].forEach(([k, c]) => line(Bx.ma.map((v, i) => v + k * Bx.sdP[i]), c, 1));
           line(Bx.ema200, '#e0b0ff', 1.5); line(Bx.ma, '#58a6ff', 2);
         }
@@ -819,6 +829,7 @@
             if (Bx.shortWeak[i]) { tri(X, above, false, '#ff8a7a', 0.8); above -= h + 3; }
             if (Bx.repL[i]) { dot(X, below + 2, '#c9d1d9', 2); below += 7; }
             if (Bx.repS[i]) { dot(X, above - 2, '#c9d1d9', 2); above -= 7; }
+            if (Bx.imp[i]) { dot(X, above - 3, '#ffd600', 3); above -= 9; }
             if (Bx.pair[i]) below += tag(X, below, true, Bx.pairTop[i] ? '#ffd600' : '#ffb300', Bx.pairTop[i] ? 'ПАРА★' : 'ПАРА', '#0b1511') + 3;
           }
           if (A) {
@@ -902,9 +913,13 @@
             x.save(); x.beginPath(); x.rect(pad, vTop, cw - pad, vh); x.clip();
             x.fillStyle = 'rgba(139,148,158,.16)';
             for (let i = a; i <= last; i++) if (Bx.flat[i]) x.fillRect(cx(i) - w / 2, vTop, w + 0.5, vh);
+            // сила сигналу для заливки (фон за силою у ваших налаштуваннях вимкнений)
+            const tier = (i) => { const q = Bx.z[i]; return q >= 2 ? '0,230,118' : q >= 1 ? '127,211,143' : q <= -2 ? '255,23,68' : q <= -1 ? '255,138,122' : null; };
+            // заливка між OBV і MA, коли пробито поріг
+            for (let i = Math.max(1, a); i <= last; i++) { const c = tier(i); if (!c || !Number.isFinite(Bx.obvMa[i - 1])) continue; x.fillStyle = 'rgba(' + c + ',.22)'; x.beginPath(); x.moveTo(cx(i - 1), vy(Bx.obv[i - 1])); x.lineTo(cx(i), vy(Bx.obv[i])); x.lineTo(cx(i), vy(Bx.obvMa[i])); x.lineTo(cx(i - 1), vy(Bx.obvMa[i - 1])); x.closePath(); x.fill(); }
             const ln = (f, col, wd) => { x.strokeStyle = col; x.lineWidth = wd; x.beginPath(); let pen = false; for (let i = a; i <= last; i++) { const v = f(i); if (!Number.isFinite(v)) { pen = false; continue; } if (pen) x.lineTo(cx(i), vy(v)); else { x.moveTo(cx(i), vy(v)); pen = true; } } x.stroke(); x.lineWidth = 1; };
             [[1, 'rgba(127,211,143,.4)'], [-1, 'rgba(255,138,122,.4)'], [2, 'rgba(0,230,118,.7)'], [-2, 'rgba(255,23,68,.7)']].forEach(([k, c]) => ln((i) => Bx.obvMa[i] + k * Bx.sd[i], c, 1));
-            ln((i) => Bx.obvMa[i], '#d29922', 1.5);
+            ln((i) => Bx.obvMa[i], '#ffeb3b', 1.5);
             for (let i = Math.max(1, a); i <= last; i++) {
               const q0 = Bx.z[i]; x.strokeStyle = q0 >= 2 ? '#00e676' : q0 >= 1 ? '#7fd38f' : q0 <= -2 ? '#ff1744' : q0 <= -1 ? '#ff8a7a' : '#9fb0a6';
               x.lineWidth = 2; x.beginPath(); x.moveTo(cx(i - 1), vy(Bx.obv[i - 1])); x.lineTo(cx(i), vy(Bx.obv[i])); x.stroke(); x.lineWidth = 1;
@@ -919,7 +934,7 @@
             // шкала справа, як у TradingView: рівні, нуль і поточні значення OBV та MA
             const y0 = vy(0);
             if (y0 > vTop && y0 < vBot) { x.strokeStyle = 'rgba(255,255,255,.3)'; x.setLineDash([3, 3]); x.beginPath(); x.moveTo(pad, y0); x.lineTo(cw, y0); x.stroke(); x.setLineDash([]); }
-            const tags = [{ y: vy(Bx.obv[li]), t: fN(Bx.obv[li]), c: Bx.obv[li] >= Bx.obvMa[li] ? '#7fd38f' : '#ff8a7a' }, { y: vy(Bx.obvMa[li]), t: fN(Bx.obvMa[li]), c: '#d29922' }].filter((t) => Number.isFinite(t.y)).sort((p, q) => p.y - q.y);
+            const tags = [{ y: vy(Bx.obv[li]), t: fN(Bx.obv[li]), c: Bx.obv[li] >= Bx.obvMa[li] ? '#7fd38f' : '#ff8a7a' }, { y: vy(Bx.obvMa[li]), t: fN(Bx.obvMa[li]), c: '#ffeb3b' }].filter((t) => Number.isFinite(t.y)).sort((p, q) => p.y - q.y);
             tags.forEach((t) => { t.y = Math.max(vTop + 8, Math.min(vBot - 8, t.y)); });
             if (tags.length === 2 && tags[1].y - tags[0].y < 17) { if (tags[0].y + 17 <= vBot - 8) tags[1].y = tags[0].y + 17; else tags[0].y = tags[1].y - 17; }
             const busy = (yy) => tags.some((t) => Math.abs(t.y - yy) < 14);
@@ -1082,7 +1097,7 @@
 
     const defB = node.querySelector('[data-z="def"]'); if (defB) defB.textContent = m0() + ' св.';
     const ms = node.querySelector('.v18m');
-    if (ms) { ms.value = root.VK3.mode || 'obv'; ms.addEventListener('change', () => { root.VK3.mode = ms.value; LS.set('v18mode', ms.value); calc(); if (cur) info(cur.k); req(); }); }
+    if (ms) { ms.value = root.VK3.mode || 'both'; ms.addEventListener('change', () => { root.VK3.mode = ms.value; LS.set('v18mode', ms.value); calc(); if (cur) info(cur.k); req(); }); }
     info(null); draw(); loadDeep().then(() => { loadHTF(); startBtc(); }, () => { loadHTF(); startBtc(); });
     return lv;
   }
@@ -1140,7 +1155,7 @@
       <div class="small muted wst" style="margin-bottom:6px"></div>
       <canvas class="wlc" aria-label="Графік ${esc(r.t.base)} ${esc(TFL[L.tf] || L.tf)}" style="touch-action:pan-y;cursor:crosshair"></canvas>
       <div class="small wx" style="min-height:2.6em;margin-top:6px;font-family:var(--mono)"></div>
-      <div class="small muted" style="margin:6px 0">Таймфрейм ${esc(TFL[L.tf] || L.tf)}. Синя лінія: EMA21 (VK18), фіолетова: EMA200. Трикутники: VK18 (великий = сильний), сіра крапка: повтор. A★ / A / B / C: ІМПУЛЬС VK22, помаранчева крапка: ранній, РОЗВОРОТ?, ✕: тренд зламано. ПАРА: VK18 разом з VK22. Під свічками: OBV, нижче VK18 v6, внизу VK22 Рівні (−3…+3).</div>
+      <div class="small muted" style="margin:6px 0">Таймфрейм ${esc(TFL[L.tf] || L.tf)}. Синя лінія: EMA21 (VK18), фіолетова: EMA200. Трикутники: VK18 (великий = сильний), сіра крапка: повтор. A★ / A / B / C: ІМПУЛЬС VK22, помаранчева крапка: ранній, РОЗВОРОТ?, ✕: тренд зламано. ПАРА: VK18 разом з VK22. Зелені та рожеві прямокутники: зони FVB (код © Zeiierman, CC BY-NC-SA 4.0). Під свічками: OBV, нижче VK18 v6, внизу VK22 Рівні (−3…+3).</div>
       <div class="winfo">${infoHtml(r, L)}</div>`;
     try { st.live = makeLive(ch, r, L); st.live.r = r; st.live.L = L; setTimeout(liveTick, 300); } catch (e) { ch.querySelector('canvas').insertAdjacentHTML('afterend', `<p class="err">Не вдалося намалювати графік: ${esc(e.message)}</p>`); }
   }

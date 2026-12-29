@@ -69,7 +69,7 @@
   // ---------- VK 18 v6 (сигнали: режим OBV, фільтр «Строгий», флет за ATR, повтори крапкою) ----------
   const DEC18 = [0.00889938, 0.01104899, 0.01267931, 0.01420249, 0.01581956, 0.01761919, 0.01977613, 0.02274912, 0.02793532];
   function v18(bars, mode) {
-    mode = mode || (root.VK3 && root.VK3.mode) || 'obv';
+    mode = mode || (root.VK3 && root.VK3.mode) || 'both';
     const B = base(bars), { n, C, V, TR, obv } = B;
     const obvMa = ema(obv, 21), prMa = ema(C, 21), e200 = ema(C, 200);
     const dO = map(n, (i) => obv[i] - obvMa[i]), dP = map(n, (i) => C[i] - prMa[i]), sdO = stdev(dO, 100), sdP = stdev(dP, 100);
@@ -78,7 +78,7 @@
     const zE = map(n, (i) => (mode === 'price' ? zP[i] : mode === 'both' ? (fin(zO[i]) && fin(zP[i]) ? (Math.sign(zO[i]) === Math.sign(zP[i]) ? Math.sign(zO[i]) * Math.min(Math.abs(zO[i]), Math.abs(zP[i])) : 0) : NaN) : zO[i]));
     const aS = rma(TR, 10), aL = rma(TR, 100), c14 = rma(TR, 14), a14 = sma(c14, 50), adx = dmi(B, 14);
     const vA = sma(V, 6), vM = median(V, 168);
-    const o = { evL: arr(n, false), longStrong: arr(n, false), longWeak: arr(n, false), shortStrong: arr(n, false), shortWeak: arr(n, false), repL: arr(n, false), repS: arr(n, false), pair: arr(n, false), pairTop: arr(n, false), flat: arr(n, false), ma: prMa, ema200: e200, z: zE, obv, obvMa, sd: sdO, sdP, mode, boxTop: arr(n), boxBot: arr(n), brk: arr(n, 0) };
+    const o = { evL: arr(n, false), longStrong: arr(n, false), longWeak: arr(n, false), shortStrong: arr(n, false), shortWeak: arr(n, false), repL: arr(n, false), repS: arr(n, false), pair: arr(n, false), pairTop: arr(n, false), flat: arr(n, false), ma: prMa, ema200: e200, z: zE, obv, obvMa, sd: sdO, sdP, mode, imp: arr(n, false), boxTop: arr(n), boxBot: arr(n), brk: arr(n, 0) };
     let armL = true, armS = true, lastImp = null;
     for (let i = 0; i < n; i++) {
       const z = zE[i], z1 = back(zE, i, 1), flat = aS[i] / aL[i] < 0.8;
@@ -93,7 +93,7 @@
       if (imp) lastImp = i;
       let dec = 0; const atrp = c14[i] / C[i]; if (fin(atrp)) DEC18.forEach((e, k) => { if (atrp > e) dec = k + 1; });
       o.evL[i] = evL; o.longStrong[i] = mL && lS; o.longWeak[i] = mL && lW; o.shortStrong[i] = mS && sS; o.shortWeak[i] = mS && sW; o.repL[i] = evL && !mL; o.repS[i] = evS && !mS; o.flat[i] = flat;
-      o.pair[i] = evL && lastImp !== null && i - lastImp <= 3; o.pairTop[i] = o.pair[i] && dec >= 8;
+      o.imp[i] = imp; o.pair[i] = evL && lastImp !== null && i - lastImp <= 3; o.pairTop[i] = o.pair[i] && dec >= 8;
     }
     // канал флету (коробка): N=20, висота ≤ 3.1 ATR14, VHF ≤ 0.24, мін. 2 торкання кожного краю
     const H = B.H, L = B.L, atr = rma(TR, 14), hh = highest(H, 20), ll = lowest(L, 20), path = sum(map(n, (i) => (i ? Math.abs(C[i] - C[i - 1]) : 0)), 20), hc = highest(C, 20), lc = lowest(C, 20);
@@ -118,6 +118,38 @@
       if (inside) { o.boxTop[i] = top; o.boxBot[i] = bot; }
     }
     return o;
+  }
+
+  // ---------- Зони FairValueBlock з VK18 (код © Zeiierman, «Volumetric FairValueBlock», CC BY-NC-SA 4.0; перенесено з Pine) ----------
+  // Ваші налаштування: база 3, перекриття 0.25, ефективність 0.45, ширина 1.6 ATR, ядро 2 тіки, імпульс 1.25 ATR, тіло 0.6, закриття 0.75, Full Base, злиття 0.1 ATR, до 150 зон
+  function fvb(bars, tick) {
+    const B = base(bars), { n, O, H, L, C, V, TR } = B, atr = rma(TR, 14), N = 3, zones = [], bull = arr(n, false), bear = arr(n, false);
+    for (let i = 14 + N + 3; i < n; i++) {
+      let cLo = L[i - 1], cHi = H[i - 1], eLo = L[i - 1], eHi = H[i - 1], path = 0;
+      for (let k = 2; k <= N; k++) { cLo = Math.max(cLo, L[i - k]); cHi = Math.min(cHi, H[i - k]); eLo = Math.min(eLo, L[i - k]); eHi = Math.max(eHi, H[i - k]); }
+      for (let k = 1; k < N; k++) path += Math.abs(C[i - k] - C[i - k - 1]);
+      const eW = eHi - eLo, cW = Math.max(cHi - cLo, 0), fair = eW > tick ? cW / eW : 0, eff = path > tick ? Math.min(Math.abs(C[i - 1] - C[i - N]) / path, 1) : 0, ref = atr[i - 1];
+      const fairBase = cW >= tick * 2 - tick * 1e-6 && fair >= 0.25 && eff <= 0.45 && eW <= ref * 1.6;
+      const rng = H[i] - L[i], tr = Math.max(rng, Math.abs(H[i] - C[i - 1]), Math.abs(L[i] - C[i - 1])), body = rng > 0 ? Math.abs(C[i] - O[i]) / rng : 0;
+      const disp = fairBase && O[i] >= eLo && O[i] <= eHi && tr >= ref * 1.25 && body >= 0.6;
+      const up = disp && C[i] > eHi && (rng > 0 ? (C[i] - L[i]) / rng : 0.5) >= 0.75, dn = disp && C[i] < eLo && (rng > 0 ? (H[i] - C[i]) / rng : 0.5) >= 0.75;
+      if (up || dn) {
+        let bv = 0, sv = 0; for (let k = 0; k <= N; k++) { const r = H[i - k] - L[i - k], f = r > 0 ? Math.max(0, Math.min(1, (C[i - k] - L[i - k]) / r)) : 0.5; bv += V[i - k] * f; sv += V[i - k] * (1 - f); }
+        const z = { i0: i - N, born: i, dir: up ? 1 : -1, top: eHi, btm: eLo, bv, sv, active: true, tested: false, i1: null };
+        (up ? bull : bear)[i] = true;
+        for (let j = zones.length - 1; j >= 0; j--) {
+          const o = zones[j], ov = Math.min(z.top, o.top) - Math.max(z.btm, o.btm);
+          if (o.active && o.dir === z.dir && ov > 0 && ov >= ref * 0.1) { z.top = Math.max(z.top, o.top); z.btm = Math.min(z.btm, o.btm); z.i0 = Math.min(z.i0, o.i0); z.bv += o.bv; z.sv += o.sv; zones.splice(j, 1); j = zones.length; }
+        }
+        if (zones.length >= 150) zones.shift();
+        zones.push(z);
+      }
+      for (const z of zones) {
+        if (!z.active || i <= z.born) continue;
+        if (z.dir === 1 ? C[i] < z.btm : C[i] > z.top) { z.active = false; z.i1 = i; } else if (H[i] >= z.btm && L[i] <= z.top) z.tested = true;
+      }
+    }
+    return { zones, bull, bear };
   }
 
   // ---------- VK 22 Рівні ----------
@@ -191,5 +223,5 @@
     for (let k = 0; k < Math.max(1, fresh) && n - 1 - k >= 0; k++) { const s = at(n - 1 - k); if (s) return { cls: s[0], tags: s[1], stateSince: k, stateT: +bars[n - 1 - k].t }; }
     return { cls: 'none', tags: [], stateSince: 0, stateT: +bars[n - 1].t };
   }
-  root.VK3 = { v3, v18, levels, scan };
+  root.VK3 = { v3, v18, levels, scan, fvb };
 })(typeof window !== 'undefined' ? window : globalThis);
